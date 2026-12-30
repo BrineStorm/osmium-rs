@@ -1,0 +1,117 @@
+name: Binaries
+
+# Builds the archives of a release and runs the program from each of them. The
+# sources are those of the tag. Without a tag it is a trial with the chosen branch,
+# and its archives are not signed.
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: The tag to build, such as v0.1.0, or nothing for a trial
+        required: false
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_PROFILE_RELEASE_STRIP: symbols
+
+jobs:
+  archive:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # The programs for Linux link an old glibc to run on old systems too.
+          # With musl they are several times slower.
+          - target: x86_64-unknown-linux-gnu
+            glibc: ".2.17"
+            os: ubuntu-latest
+          - target: aarch64-unknown-linux-gnu
+            glibc: ".2.17"
+            os: ubuntu-24.04-arm
+          # This one needs no runtime of Visual C++.
+          - target: x86_64-pc-windows-msvc
+            os: windows-latest
+            flags: -C target-feature=+crt-static
+          - target: aarch64-apple-darwin
+            os: macos-latest
+          - target: x86_64-apple-darwin
+            os: macos-latest
+    name: ${{ matrix.target }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    env:
+      TARGET: ${{ matrix.target }}
+      TAG: ${{ inputs.tag || (github.event_name == 'push' && github.ref_name) || '' }}
+      GLIBC: ${{ matrix.glibc }}
+      FLAGS: ${{ matrix.flags }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.tag && format('refs/tags/{0}', inputs.tag) || github.ref }}
+          persist-credentials: false
+      - name: The tag matches the version
+        if: env.TAG != ''
+        run: grep -qxF "version = \"${TAG#v}\"" Cargo.toml
+      - run: |
+          rustup toolchain install stable --profile minimal --target "$TARGET"
+          rustup default stable
+      # cargo-zigbuild links with zig, which can name the oldest glibc to link.
+      - name: Zig
+        if: matrix.glibc
+        run: |
+          cat > "$RUNNER_TEMP/zig.txt" <<'EOF'
+          ziglang==0.17.1 --hash=sha256:ea6cc5d87b033cf0aedfbc8f9549a908cae6c50ac31f1698188fa48a74524b54 --hash=sha256:b7c5f02fccd40f89b999ee16a1f5ddced56e6182370f8affe494bcf8a28cf07e
+          cargo-zigbuild==0.25.1 --hash=sha256:629980ec64a07528b21e0493efe88780fe7faec40a473e25fcbfcff65261b76d --hash=sha256:1d6647f41e8557538f15504031eb1029ca61b7e6d892dcadb01bb03a15a3abd2
+          EOF
+          python3 -m venv "$RUNNER_TEMP/zig"
+          "$RUNNER_TEMP/zig/bin/pip" install --only-binary :all: --require-hashes -r "$RUNNER_TEMP/zig.txt"
+          echo "$RUNNER_TEMP/zig/bin" >> "$GITHUB_PATH"
+      - name: Build
+        run: |
+          # The paths of the runner stay out of the program.
+          export RUSTFLAGS="$FLAGS --remap-path-prefix=$GITHUB_WORKSPACE=. --remap-path-prefix=$HOME=~"
+          build=build
+          if [ -n "$GLIBC" ]; then build=zigbuild; fi
+          cargo $build --release --locked -p osmium-rs --target "$TARGET$GLIBC"
+      - run: sh maint/archive.sh "$TARGET" archives
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ matrix.target }}
+          path: |
+            archives/*.tar.gz
+            archives/*.zip
+            archives/*.sha256
+          if-no-files-found: error
+
+  # Records in a signed form that this workflow built the archives.
+  attest:
+    if: inputs.tag != '' || github.event_name == 'push'
+    needs: archive
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: archives
+          merge-multiple: true
+      - name: The archives match their sums
+        run: |
+          cd archives
+          test "$(ls *.tar.gz *.zip | wc -l)" = 5
+          sha256sum -c *.sha256
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: |
+            archives/*.tar.gz
+            archives/*.zip

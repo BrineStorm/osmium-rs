@@ -1,0 +1,98 @@
+name: Fuzz
+
+# Compares the port with the original on damaged files or on a map. It is
+# started by hand to save minutes of GitHub Actions.
+on:
+  workflow_dispatch:
+    inputs:
+      minutes:
+        description: Minutes of fuzzing
+        type: choice
+        options: ["5", "10", "15"]
+        default: "5"
+
+      map:
+        description: Compare on the map of a country instead
+        type: choice
+        options: ["no", liechtenstein, luxembourg]
+        default: "no"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: fuzz
+  cancel-in-progress: false
+
+jobs:
+  fuzz:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: upstream
+          key: upstream-${{ hashFiles('maint/fetch-upstream.sh') }}
+          enableCrossOsArchive: true
+      - run: sh maint/fetch-upstream.sh
+      - name: Libraries of the original
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -yq --no-install-recommends \
+            libboost-program-options-dev libbz2-dev libexpat1-dev liblz4-dev nlohmann-json3-dev zlib1g-dev
+      - name: Cache of the original
+        id: original
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: target/original/src/osmium
+          key: original-24.04-lz4-${{ hashFiles('maint/fetch-upstream.sh') }}
+      - name: Build the original
+        if: steps.original.outputs.cache-hit != 'true'
+        run: |
+          cmake -S upstream/osmium-tool -B target/original -DCMAKE_BUILD_TYPE=Release \
+            -DBUILD_TESTING=OFF
+          cmake --build target/original -j "$(nproc)"
+      - run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - name: Build the port
+        if: inputs.map != 'no'
+        run: cargo build --release --bin osmium
+      - name: Build the port with checks of overflows
+        if: inputs.map == 'no'
+        run: cargo build --release --bin osmium
+        env:
+          CARGO_PROFILE_RELEASE_OVERFLOW_CHECKS: "true"
+          CARGO_PROFILE_RELEASE_LTO: "false"
+          CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
+      - name: Map
+        if: inputs.map != 'no'
+        env:
+          MAP: ${{ inputs.map }}
+        run: |
+          mkdir -p target/map
+          curl -fsSL -o target/map/map.osm.pbf "https://download.geofabrik.de/europe/$MAP-latest.osm.pbf"
+          python3 maint/compare-map.py target/original/src/osmium target/release/osmium \
+            target/map/map.osm.pbf > target/map/table.md || status=$?
+          cat target/map/table.md | tee -a "$GITHUB_STEP_SUMMARY"
+          exit "${status:-0}"
+      - name: Fuzz
+        if: inputs.map == 'no'
+        timeout-minutes: 20
+        env:
+          MINUTES: ${{ inputs.minutes }}
+        run: python3 maint/fuzz.py target/original/src/osmium target/release/osmium --minutes "$MINUTES"
+      - name: Summary
+        if: always()
+        run: test ! -e target/fuzz/summary.txt || sed 's/^/    /' target/fuzz/summary.txt >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: fuzz
+          path: |
+            target/fuzz/findings
+            target/fuzz/summary.txt
+          if-no-files-found: ignore
+          retention-days: 7

@@ -1,0 +1,27 @@
+[package]
+name = "osmium-rs"
+description = "Command line tool for OpenStreetMap data"
+license = "GPL-3.0-or-later AND BSL-1.0 AND MIT"
+readme = "README.md"
+repository.workspace = true
+keywords = ["openstreetmap", "osm", "pbf", "osmium", "geojson"]
+categories = ["command-line-utilities", "science::geo"]
+# The tests need files from outside of the package.
+exclude = ["/tests"]
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true
+
+[[bin]]
+name = "osmium"
+path = "src/main.rs"
+
+[[test]]
+name = "main"
+path = "tests/main.rs"
+
+[dependencies]
+osmium-oxide = { path = "../osmium-oxide", version = "=0.1.0" }
