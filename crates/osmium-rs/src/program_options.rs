@@ -54,6 +54,8 @@ pub struct Opt {
     description: &'static str,
     /// Only for the help text.
     default: Option<&'static str>,
+    /// See `added`.
+    is_added: bool,
 }
 
 /// The names have the form `name` or `name,n`.
@@ -68,6 +70,7 @@ fn option(names: &'static str, kind: Kind, description: &'static str) -> Opt {
         kind,
         description,
         default: None,
+        is_added: false,
     }
 }
 
@@ -92,6 +95,15 @@ impl Opt {
     pub fn with_default(self, value: &'static str) -> Self {
         Self {
             default: Some(value),
+            ..self
+        }
+    }
+
+    /// Marks an option that was added in the port. It needs its full name, so
+    /// the short forms of the other options keep their meaning.
+    pub fn added(self) -> Self {
+        Self {
+            is_added: true,
             ..self
         }
     }
@@ -125,7 +137,8 @@ pub struct Options {
     /// Get the arguments that are not options. The help text does not show
     /// them. The last one can get any number of arguments.
     pub positional: Vec<Opt>,
-    /// More options that the help text does not show.
+    /// Options that are not in the usual help text. The ones that were added
+    /// in the port are shown when the program has its own name.
     pub hidden: Vec<Opt>,
 }
 
@@ -205,7 +218,8 @@ fn find_long(all: &[Opt], name: &[u8], token: &[u8]) -> Result<Option<Opt>> {
     if let Some(option) = all.iter().find(|o| o.name.as_bytes() == name) {
         return Ok(Some(*option));
     }
-    let similar = all.iter().filter(|o| o.name.as_bytes().starts_with(name));
+    let fits = |o: &&Opt| !o.is_added && o.name.as_bytes().starts_with(name);
+    let similar = all.iter().filter(fits);
     let similar: Vec<Opt> = similar.copied().collect();
     if similar.len() < 2 {
         return Ok(similar.first().copied());
@@ -294,12 +308,18 @@ impl Options {
     }
 
     /// Writes the help text.
-    pub fn print(&self, out: &mut dyn Write) -> io::Result<()> {
-        let all = || self.groups.iter().flat_map(|group| &group.options);
+    pub fn print(&self, out: &mut dyn Write, with_added: bool) -> io::Result<()> {
+        let more = Group {
+            caption: "MORE OPTIONS",
+            options: self.hidden.iter().filter(|o| o.is_added).copied().collect(),
+        };
+        let more = Some(&more).filter(|more| with_added && !more.options.is_empty());
+        let groups = || self.groups.iter().chain(more);
+        let all = || groups().flat_map(|group| &group.options);
         let width = all().map(|o| o.first_column().len()).max().unwrap_or(0);
         // Longer names have the description on the next line.
         let width = width.clamp(23, LINE_LENGTH / 2 - 1) + 1;
-        for group in &self.groups {
+        for group in groups() {
             writeln!(out, "\n{}:", group.caption)?;
             for option in &group.options {
                 let first = option.first_column();
@@ -399,7 +419,10 @@ mod tests {
                 ],
             }],
             positional: vec![values("input", "Input files")],
-            hidden: vec![number("count,n", "Number").with_default("1")],
+            hidden: vec![
+                number("count,n", "Number").with_default("1"),
+                switch("no-more", "Do not").added(),
+            ],
         }
     }
 
@@ -431,6 +454,7 @@ mod tests {
             ("-o --verbose", "output=--verbose"),
             ("--=x -v", "input=x verbose="),
             ("-v -- -c --x", "input=-c,--x verbose="),
+            ("--no-more", "no-more="),
         ] {
             assert_eq!(parse(line).unwrap(), expected, "{line}");
         }
@@ -440,6 +464,7 @@ mod tests {
     fn errors() {
         for (line, expected) in [
             ("--x", "unrecognised option '--x'"),
+            ("--no-mor", "unrecognised option '--no-mor'"),
             ("-x", "unrecognised option '-x'"),
             ("-vx", "unrecognised option '-vx'"),
             ("--foo=bar", "unrecognised option '--foo=bar'"),

@@ -210,15 +210,19 @@ impl Packing {
                 put_bytes(&mut blob, 6, &lz4::compress(data, self.level));
             }
         }
-        let mut header = Vec::new();
-        put_bytes(&mut header, 1, blob_type);
-        put_number(&mut header, 3, blob.len() as u64);
-        let mut out = Vec::with_capacity(4 + header.len() + blob.len());
-        out.extend_from_slice(&(header.len() as u32).to_be_bytes());
-        out.extend_from_slice(&header);
-        out.extend_from_slice(&blob);
-        out
+        with_blob_header(&blob, blob_type)
     }
+}
+
+fn with_blob_header(blob: &[u8], blob_type: &[u8]) -> Vec<u8> {
+    let mut header = Vec::new();
+    put_bytes(&mut header, 1, blob_type);
+    put_number(&mut header, 3, blob.len() as u64);
+    let mut out = Vec::with_capacity(4 + header.len() + blob.len());
+    out.extend_from_slice(&(header.len() as u32).to_be_bytes());
+    out.extend_from_slice(&header);
+    out.extend_from_slice(blob);
+    out
 }
 
 /// Memory that every object uses again.
@@ -551,6 +555,14 @@ impl OutputFormat for PbfOutput {
 
     fn add_object(&mut self, object: &Object, out: &mut Vec<u8>) {
         self.add(object, out);
+    }
+
+    fn add_blob(&mut self, blob: &[u8], out: &mut Vec<u8>) -> bool {
+        self.write_block(out);
+        let blob = with_blob_header(blob, b"OSMData");
+        self.waiting.push_back(Task::ready(blob));
+        self.write_blobs(parallel::threads(), out);
+        true
     }
 
     fn prepare_end(&mut self, out: &mut Vec<u8>) {

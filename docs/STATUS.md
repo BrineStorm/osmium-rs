@@ -35,6 +35,13 @@ All commands and formats are ported, and 374 of 374 checks pass. [ARCHITECTURE.m
 - JSON nested deeper than 500 levels is an error.
 - The help texts name the program `osmium-rs`. When it is started under the name `osmium`, they are the same as in the original.
 
+## More options
+
+The help shows these options only under the name `osmium-rs`. They need their full names.
+
+- `extract --max-extracts N` allows more than 500 extracts in a config file, up to 65535. With more than 500 of them the output files are opened again for every write, so the limit of open files does not matter. The names of the output files must be different then. The memory grows with the number of extracts.
+- `apply-changes --copy-blocks` copies the blocks of a PBF file in which no object changes. The objects in the output are the same as without the option, but the blocks can have other sizes. Copied blocks keep their compression and are not checked completely, so errors in them are not reported and the exit code can be 0. Blocks are decoded as usual when they use LZ4, are not sorted, or have negative ids, several versions of an object, visible flags or locations in ways.
+
 ## Output files
 
 With `--overwrite` a command ends with an error when its output file is also an OSM file or a change file that it reads. The same applies to the index files of `query-locations-index` and `create-locations-index --update`. On Windows hard links are not recognized. Files with ids, expressions, polygons and settings are read first and can be written over.

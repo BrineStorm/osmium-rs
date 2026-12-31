@@ -132,7 +132,7 @@ The results of the pool are used in the order of the file, so the output is the 
 | handler/check_order.hpp | check_order.rs |
 | util/options.hpp, progress_bar.hpp, verbose_output.hpp | options.rs, progress_bar.rs, verbose_output.rs |
 | thread/ | parallel.rs, with its own design |
-| | compact.rs, xml.rs and xml_names.rs, only in the port |
+| | compact.rs, pbf_block.rs, xml.rs and xml_names.rs, only in the port |
 
 | Original, osmium-tool src/ | Port, crates/osmium-rs/src/ |
 |---|---|

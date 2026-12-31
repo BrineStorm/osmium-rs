@@ -136,7 +136,7 @@ impl Common {
             let program = program_name();
             let arguments = arguments.replace("{program}", program);
             writeln!(out, "Usage: {program} {name} {arguments}\n\n{description}")
-                .and_then(|()| options.print(out))
+                .and_then(|()| options.print(out, program != "osmium"))
                 .and_then(|()| {
                     writeln!(
                         out,
@@ -519,6 +519,11 @@ impl Output {
     /// Opens another file with the options for this one.
     pub fn open_file(&self, file: &File, header: Header) -> Result<Writer> {
         Writer::new(file, header, self.options)
+    }
+
+    /// Like `open_file` for a command with very many outputs.
+    pub fn open_one_of_many(&self, file: &File, header: Header) -> Result<Writer> {
+        Writer::one_of_many(file, header, self.options)
     }
 
     pub fn open(&self, header: Header) -> Result<Writer> {

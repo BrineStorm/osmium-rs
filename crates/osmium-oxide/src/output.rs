@@ -32,6 +32,12 @@ pub(crate) trait OutputFormat {
     /// Adds a single object when the format can do it.
     fn add_object(&mut self, _object: &Object, _out: &mut Vec<u8>) {}
 
+    /// Adds a packed block of a PBF file. Returns false when the format has no
+    /// such blocks.
+    fn add_blob(&mut self, _blob: &[u8], _out: &mut Vec<u8>) -> bool {
+        false
+    }
+
     /// Starts the work for the end of the file without waiting for it.
     fn prepare_end(&mut self, _out: &mut Vec<u8>) {}
 

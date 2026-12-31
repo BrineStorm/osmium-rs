@@ -80,13 +80,23 @@ The regions are cells of a grid of 10 by 10 over the country, cut out with the d
 | 25 | 1.16 s | 127 MB |
 | 100 | 3.82 s | 329 MB |
 
+## Copied blocks
+
+`apply-changes --copy-blocks` compared with the usual run of the port, on the map of Luxembourg. The result had the same objects. This was measured on Windows 11, with real files on the disk and medians of five runs.
+
+| Changes | Time with `--copy-blocks` |
+|---|---|
+| 200 objects all over the map | about half |
+| 7,000 new objects at the end of the nodes, ways and relations | a quarter or less |
+| 20,000 objects all over the map | about the same |
+
 ## How it was measured
 
 - Intel Core Ultra 7 155H with 22 threads, a laptop on mains power, Ubuntu 24.04 in WSL 2.
 - The original was built with GCC 13.3 and `-O3 -DNDEBUG`, with the zlib, bzip2, Expat and LZ4 libraries of Ubuntu, Boost 1.83 and nlohmann/json 3.11.3. The port was built with Rust 1.100 and `cargo build --release`.
 - The numbers are medians of five runs with all threads and of three runs on one processor. Writing bzip2 has three runs. The two programs take turns.
 - Under "All threads" each program uses its default number of threads, see [STATUS.md](STATUS.md).
-- The files are in memory and the output is thrown away, so the speed of the disk has no influence.
+- The files are in memory and the output is thrown away, so the speed of the disk has no influence. Only the copied blocks were measured on a disk.
 - Memory is the peak of the resident memory, except in the rows with a star.
 - `changes.osc.gz` has a new version of every hundredth object, and a tenth of them are deleted.
 - `ids.txt` has the ID of every thousandth object. `extract` cuts out the city of Luxembourg.

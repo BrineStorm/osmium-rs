@@ -3,6 +3,8 @@
 ## 0.1.2
 
 - The program is now called `osmium-rs`, and as a copy or link named `osmium` it replaces osmium-tool in scripts
+- `apply-changes --copy-blocks` copies PBF blocks without changes as they are, which is faster when the changes are in few blocks
+- `extract --max-extracts` cuts out up to 65535 regions in one run, while the default limit stays at 500
 - With `--overwrite` a command refuses to write over the OSM file that it reads
 
 ## 0.1.1

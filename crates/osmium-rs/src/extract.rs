@@ -276,7 +276,7 @@ fn valid_part(bounds: &Bounds) -> Option<[i64; 4]> {
 impl Grid {
     fn new(regions: &[Arc<Region>]) -> Self {
         let boxes = regions.iter().map(|region| valid_part(&region.envelope()));
-        let boxes: Vec<_> = (0..).zip(boxes).collect();
+        let boxes: Vec<_> = (0..=u16::MAX).zip(boxes).collect();
         let mut used = boxes.iter().filter_map(|(_, sides)| *sides);
         let first = used.next();
         let around = |a: [i64; 4], b: [i64; 4]| {

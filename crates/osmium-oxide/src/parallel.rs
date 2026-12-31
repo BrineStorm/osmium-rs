@@ -123,10 +123,7 @@ pub(crate) fn run<T: Send + 'static>(job: impl FnOnce() -> T + Send + 'static) -
 /// already, so that the memory does not grow with the number of files.
 pub(crate) fn run_large<T: Send + 'static>(job: impl FnOnce() -> T + Send + 'static) -> Task<T> {
     if LARGE_JOBS.load(Ordering::Relaxed) >= 2 * threads() {
-        return Task {
-            result: channel().1,
-            done: Some(Ok(job())),
-        };
+        return Task::ready(job());
     }
     LARGE_JOBS.fetch_add(1, Ordering::Relaxed);
     run(move || {
@@ -142,6 +139,14 @@ pub(crate) struct Task<T> {
 }
 
 impl<T> Task<T> {
+    /// A task that is done already.
+    pub fn ready(value: T) -> Self {
+        Self {
+            result: channel().1,
+            done: Some(Ok(value)),
+        }
+    }
+
     pub fn is_done(&mut self) -> bool {
         if self.done.is_none() {
             self.done = self.result.try_recv().ok();

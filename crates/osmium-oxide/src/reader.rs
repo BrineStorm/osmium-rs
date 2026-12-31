@@ -17,6 +17,7 @@ use crate::o5m_input::O5mParser;
 use crate::object::{Entity, NodeRef};
 use crate::opl_input::OplParser;
 use crate::parallel::{self, Task};
+use crate::pbf_block::{Keep, PbfBlock, Piece};
 use crate::pbf_input::PbfParser;
 use crate::types::{EntityBits, ItemType};
 use crate::xml_input::XmlParser;
@@ -215,8 +216,24 @@ enum Status {
     Eof,
 }
 
-type Buffers = Result<Vec<Buffer>>;
-type Job = Box<dyn FnOnce() -> Buffers + Send>;
+/// The result of a job.
+#[derive(Default)]
+pub(crate) struct Decoded {
+    pub buffers: Vec<Buffer>,
+    /// A block that was not decoded. Then there are no buffers.
+    pub block: Option<PbfBlock>,
+}
+
+impl From<Vec<Buffer>> for Decoded {
+    fn from(buffers: Vec<Buffer>) -> Self {
+        Self {
+            buffers,
+            block: None,
+        }
+    }
+}
+
+type Job = Box<dyn FnOnce() -> Result<Decoded> + Send>;
 
 /// A part of the contents, maybe one that another thread still works on.
 pub(crate) enum Item {
@@ -224,7 +241,7 @@ pub(crate) enum Item {
     /// Not started yet. The results can be much larger than the file, so
     /// only a few jobs run ahead.
     Job(Job),
-    Task(Task<Buffers>),
+    Task(Task<Result<Decoded>>),
 }
 
 impl Item {
@@ -235,10 +252,10 @@ impl Item {
         }
     }
 
-    fn wait(self) -> Buffers {
+    fn wait(self) -> Result<Decoded> {
         match self {
             Self::Job(job) => job(),
-            Self::Buffer(buffer) => Ok(vec![buffer]),
+            Self::Buffer(buffer) => Ok(vec![buffer].into()),
             Self::Task(task) => task.wait(),
         }
     }
@@ -287,6 +304,7 @@ pub struct Reader {
     types: EntityBits,
     header: Option<Header>,
     buffers: std::vec::IntoIter<Buffer>,
+    block: Option<PbfBlock>,
     file_size: u64,
     offset: u64,
     status: Status,
@@ -335,7 +353,7 @@ impl Read for ClosedInput {
 
 impl Reader {
     pub fn new(file: &File, options: impl Into<ReaderOptions>) -> Result<Self> {
-        Self::open(file, options.into(), None)
+        Self::open(file, options.into(), None, None)
     }
 
     pub fn with_filter(
@@ -343,13 +361,27 @@ impl Reader {
         options: impl Into<ReaderOptions>,
         filter: Filter,
     ) -> Result<Self> {
-        Self::open(file, options.into(), Some(filter))
+        Self::open(file, options.into(), Some(filter), None)
     }
 
-    fn open(file: &File, options: ReaderOptions, filter: Option<Filter>) -> Result<Self> {
+    /// Leaves blocks packed that `keep` accepts. Only `read_piece` returns them.
+    pub(crate) fn with_blocks(
+        file: &File,
+        options: ReaderOptions,
+        keep: Arc<Keep>,
+    ) -> Result<Self> {
+        Self::open(file, options, None, Some(keep))
+    }
+
+    fn open(
+        file: &File,
+        options: ReaderOptions,
+        filter: Option<Filter>,
+        keep: Option<Arc<Keep>>,
+    ) -> Result<Self> {
         file.check()?;
         let mut output = Output::new(options.types, options.separate);
-        let has_filter = filter.is_some();
+        let has_filter = filter.is_some() || keep.is_some();
         let parser: Box<dyn Parser> = match file.format {
             Format::Xml => Box::new(XmlParser::new(options.types)),
             Format::Opl => {
@@ -364,6 +396,7 @@ impl Reader {
                 };
                 let mut parser = PbfParser::new(options);
                 parser.filter = filter;
+                parser.keep = keep;
                 Box::new(parser)
             }
             Format::O5m => Box::new(O5mParser::default()),
@@ -444,6 +477,7 @@ impl Reader {
             types: options.types,
             header: None,
             buffers: Vec::new().into_iter(),
+            block: None,
             file_size,
             offset: 0,
             status: Status::Okay,
@@ -572,6 +606,16 @@ impl Reader {
 
     /// The next entities, `None` at the end of the file.
     pub fn read(&mut self) -> Result<Option<Buffer>> {
+        loop {
+            match self.read_piece()? {
+                Some(Piece::Buffer(buffer)) => return Ok(Some(buffer)),
+                Some(Piece::Block(_)) => {}
+                None => return Ok(None),
+            }
+        }
+    }
+
+    pub(crate) fn read_piece(&mut self) -> Result<Option<Piece>> {
         if self.status != Status::Okay {
             return Err(Error::new(
                 "Can not read from reader when in status 'closed', 'eof', or 'error'",
@@ -583,11 +627,15 @@ impl Reader {
         }
         loop {
             if let Some(buffer) = self.buffers.find(|buffer| !buffer.is_empty()) {
-                return Ok(Some(buffer));
+                return Ok(Some(Piece::Buffer(buffer)));
+            }
+            if let Some(block) = self.block.take() {
+                return Ok(Some(Piece::Block(block)));
             }
             let item = self.next_item();
             match item.and_then(|item| item.map(Item::wait).transpose()) {
-                Ok(Some(buffers)) => {
+                Ok(Some(Decoded { buffers, block })) => {
+                    self.block = block;
                     let size: usize = buffers.iter().map(|buffer| buffer.size).sum();
                     self.more = if size < SMALL_ITEM_SIZE {
                         self.most_more.min(self.more + 1)
@@ -787,7 +835,7 @@ mod tests {
                 .full
                 .into_iter()
                 .chain(last)
-                .flat_map(|i| i.wait().unwrap())
+                .flat_map(|i| i.wait().unwrap().buffers)
             {
                 for format in &mut formats {
                     let _ = format.buffer(&buffer, &mut Vec::new());
@@ -837,7 +885,7 @@ mod tests {
         let last = out.finish().map(Item::Buffer);
         let mut entities = Vec::new();
         for item in out.full.into_iter().chain(last) {
-            entities.extend(item.wait()?.into_iter().flat_map(|b| b.entities));
+            entities.extend(item.wait()?.buffers.into_iter().flat_map(|b| b.entities));
         }
         Ok(entities)
     }
@@ -862,7 +910,9 @@ mod tests {
             let mut parser = PbfParser::new(options);
             parser.feed(&data, true, &mut out).unwrap();
             let items = out.full.into_iter();
-            let mut buffers: Vec<_> = items.flat_map(|item| item.wait().unwrap()).collect();
+            let mut buffers: Vec<_> = items
+                .flat_map(|item| item.wait().unwrap().buffers)
+                .collect();
             buffers.retain(|buffer| !buffer.is_empty());
             buffers
         };
@@ -948,6 +998,7 @@ mod tests {
                 types: EntityBits::ALL,
                 header: None,
                 buffers: Vec::new().into_iter(),
+                block: None,
                 file_size: 0,
                 offset: 0,
                 status: Status::Okay,

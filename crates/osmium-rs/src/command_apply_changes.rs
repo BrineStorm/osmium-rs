@@ -19,17 +19,27 @@
 use crate::cmd::{self, Command, Common, Inputs, Output, Setup};
 use crate::command_merge_changes::read_objects;
 use crate::program_options::{Group, Options, switch, value, values};
-use osmium_oxide::file::File;
+use osmium_oxide::file::{File, Format};
 use osmium_oxide::header::Header;
 use osmium_oxide::location_index::SparseIndex;
 use osmium_oxide::object::{Data, Entity, Object, sort_objects, sort_objects_reverse_version};
 use osmium_oxide::object_reader::ObjectReader;
+use osmium_oxide::pbf_block::{BlockReader, Key, Piece, key_order};
+use osmium_oxide::progress_bar::ProgressBar;
 use osmium_oxide::reader::Reader;
 use osmium_oxide::types::{EntityBits, ItemType};
 use osmium_oxide::writer::Writer;
 use osmium_oxide::{Error, Result};
 use std::cmp::Ordering;
 use std::io::Write;
+
+/// Options for PBF files that change what blocks contain.
+const CONTENT_OPTIONS: [&str; 4] = [
+    "add_metadata",
+    "pbf_add_metadata",
+    "pbf_dense_nodes",
+    "locations_on_ways",
+];
 
 struct ApplyChanges {
     common: Common,
@@ -40,6 +50,7 @@ struct ApplyChanges {
     with_history: bool,
     redact: bool,
     locations_on_ways: bool,
+    copy_blocks: bool,
 }
 
 pub fn setup(args: Vec<Vec<u8>>, out: &mut dyn Write) -> Setup {
@@ -62,7 +73,7 @@ pub fn setup(args: Vec<Vec<u8>>, out: &mut dyn Write) -> Setup {
             value("input-filename", "OSM input file"),
             values("change-filenames", "OSM change input files"),
         ],
-        hidden: Vec::new(),
+        hidden: vec![switch("copy-blocks", "Copy PBF blocks without changes as they are").added()],
     };
     let usage = "[OPTIONS] OSM-FILE OSM-CHANGE-FILE...";
     let parsed = Common::parse("apply-changes", usage, &options, args, out)?;
@@ -108,6 +119,28 @@ pub fn setup(args: Vec<Vec<u8>>, out: &mut dyn Write) -> Setup {
         with_history = true;
         output.file.has_multiple_object_versions = true;
     }
+    let copy_blocks = matches.has("copy-blocks");
+    if copy_blocks {
+        if with_history || locations_on_ways {
+            return fail(
+                "Can not use --copy-blocks with history files, --redact, or --locations-on-ways.",
+            );
+        }
+        if [inputs.file(), &output.file]
+            .iter()
+            .any(|file| file.format != Format::Pbf)
+        {
+            return fail("The --copy-blocks option needs PBF files as input and output.");
+        }
+        // The copied blocks would not follow them.
+        for name in CONTENT_OPTIONS {
+            if !output.file.options.get(name).is_empty() {
+                return Err(Error::new(format!(
+                    "Can not use --copy-blocks with the output format option '{name}'."
+                )));
+            }
+        }
+    }
     Ok(Some(Box::new(ApplyChanges {
         common,
         inputs,
@@ -120,6 +153,7 @@ pub fn setup(args: Vec<Vec<u8>>, out: &mut dyn Write) -> Setup {
         with_history,
         redact,
         locations_on_ways,
+        copy_blocks,
     })))
 }
 
@@ -151,6 +185,79 @@ fn union(
         write(next)?;
     }
     Ok(())
+}
+
+fn key(object: &Object) -> Key {
+    (object.item_type(), object.id)
+}
+
+/// Writes only the last version of each object. Objects of different types can
+/// have the same id, see https://github.com/osmcode/osmium-tool/issues/318.
+struct LastVersions<'a> {
+    writer: &'a mut Writer,
+    last: Option<Key>,
+}
+
+impl LastVersions<'_> {
+    fn write(&mut self, object: Object) -> Result<()> {
+        let key = Some(key(&object));
+        if key == self.last {
+            return Ok(());
+        }
+        self.last = key;
+        if !object.visible() {
+            return Ok(());
+        }
+        self.writer.write_entity(Entity::Object(object))
+    }
+}
+
+/// Copies the blocks of `input` that have no objects of `changes`, which are
+/// sorted. The objects are the same as those that `union` gives.
+fn copy_blocks(
+    changes: Vec<Object>,
+    input: &mut BlockReader,
+    bar: &mut ProgressBar,
+    writer: &mut Writer,
+) -> Result<()> {
+    let mut out = LastVersions { writer, last: None };
+    let mut changes = changes.into_iter().peekable();
+    while let Some(piece) = input.read()? {
+        bar.update(input.offset());
+        let buffers = match piece {
+            Piece::Buffer(buffer) => vec![buffer],
+            Piece::Block(block) => {
+                let first = block.first();
+                while let Some(change) =
+                    changes.next_if(|change| key_order(&key(change), &first).is_lt())
+                {
+                    out.write(change)?;
+                }
+                if out.last != Some(first) {
+                    out.writer.write_block(&block)?;
+                    out.last = Some(block.last());
+                    continue;
+                }
+                block.read()?
+            }
+        };
+        for entity in buffers.into_iter().flat_map(|buffer| buffer.entities) {
+            let Entity::Object(object) = entity else {
+                continue;
+            };
+            while let Some(change) =
+                changes.next_if(|change| change.order_reverse_version(&object).is_lt())
+            {
+                out.write(change)?;
+            }
+            // Of equal objects only the change is used.
+            let is_same = |change: &Object| change.order_reverse_version(&object).is_eq();
+            let change = changes.next_if(is_same);
+            out.write(change.unwrap_or(object))?;
+        }
+    }
+    bar.done();
+    changes.try_for_each(|change| out.write(change))
 }
 
 /// Replaces the locations of all nodes that are in the index.
@@ -297,21 +404,35 @@ impl ApplyChanges {
             return self.apply_with_locations(changes, nodes, input, writer);
         }
         verbose.line(&[applying]);
-        // Only the last version of each object is written. Objects of different
-        // types can have the same id, see
-        // https://github.com/osmcode/osmium-tool/issues/318.
-        let mut last = None;
+        let mut out = LastVersions { writer, last: None };
         union(changes, input, Object::order_reverse_version, |object| {
-            let key = Some((object.item_type(), object.id));
-            if key == last {
-                return Ok(());
-            }
-            last = key;
-            if !object.visible() {
-                return Ok(());
-            }
-            writer.write_entity(Entity::Object(object))
+            out.write(object)
         })
+    }
+
+    fn apply_to_blocks(
+        &self,
+        mut changes: Vec<Object>,
+        is_shown: bool,
+        mut writer: Writer,
+    ) -> Result<()> {
+        let verbose = &self.common.verbose;
+        verbose.line(&[b"Sorting change data..."]);
+        changes.reverse();
+        sort_objects_reverse_version(&mut changes);
+        let mut keys: Vec<Key> = changes.iter().map(key).collect();
+        keys.dedup();
+        let has_no_changes = move |first: &Key, last: &Key| {
+            let next = keys.partition_point(|key| key_order(key, first).is_lt());
+            keys.get(next)
+                .is_none_or(|key| key_order(key, last).is_gt())
+        };
+        let mut input = BlockReader::new(self.inputs.file(), has_no_changes)?;
+        let mut bar = ProgressBar::new(input.file_size(), is_shown);
+        verbose.line(&[b"Applying changes and writing them to output..."]);
+        copy_blocks(changes, &mut input, &mut bar, &mut writer)?;
+        writer.close()?;
+        input.close()
     }
 }
 
@@ -351,14 +472,25 @@ impl Command for ApplyChanges {
         let changes = self.read_changes()?;
         verbose.line(&[b"Opening input file..."]);
         let is_shown = self.common.display_progress(&self.inputs.files);
-        let mut input = ObjectReader::new(self.inputs.file(), EntityBits::NWR, is_shown)?;
+        let input = match self.copy_blocks {
+            true => None,
+            false => Some(ObjectReader::new(
+                self.inputs.file(),
+                EntityBits::NWR,
+                is_shown,
+            )?),
+        };
         let mut header = Header::default();
         self.output.setup_header(&mut header, None);
         header.has_multiple_object_versions = self.with_history;
         writer.set_header(header);
-        self.apply(changes, &mut input, &mut writer)?;
-        writer.close()?;
-        input.close()?;
+        if let Some(mut input) = input {
+            self.apply(changes, &mut input, &mut writer)?;
+            writer.close()?;
+            input.close()?;
+        } else {
+            self.apply_to_blocks(changes, is_shown, writer)?;
+        }
         self.common.show_memory_used();
         verbose.line(&[b"Done."]);
         Ok(true)

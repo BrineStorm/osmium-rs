@@ -16,11 +16,13 @@ use crate::lz4;
 use crate::object::{
     Data, Entity, Member, NodeRef, Object, Tags, TagsBuilder, User, c_str, id_order,
 };
+use crate::pbf_block::{Keep, PbfBlock, packed_range};
 use crate::protobuf::{Column, DeltaDecode, Message, Value, Values, varint};
-use crate::reader::{Candidate, Filter, Output, Parser, ReaderOptions};
+use crate::reader::{Candidate, Decoded, Filter, Output, Parser, ReaderOptions};
 use crate::timestamp::Timestamp;
 use crate::types::{EntityBits, ItemType, MAX_STRING_LENGTH};
 use std::borrow::Cow;
+use std::sync::Arc;
 
 const MAX_BLOB_HEADER_SIZE: usize = 64 * 1024;
 pub(crate) const MAX_BLOB_SIZE: usize = 32 * 1024 * 1024;
@@ -54,6 +56,7 @@ enum Stage {
 pub(crate) struct PbfParser {
     options: ReaderOptions,
     pub filter: Option<Filter>,
+    pub keep: Option<Arc<Keep>>,
     has_header: bool,
     stage: Stage,
     data: Vec<u8>,
@@ -64,6 +67,7 @@ impl PbfParser {
         Self {
             options,
             filter: None,
+            keep: None,
             has_header: false,
             stage: Stage::Size,
             data: Vec::new(),
@@ -84,8 +88,18 @@ impl PbfParser {
     fn block(&self, data: Vec<u8>, out: &mut Output) {
         let options = self.options;
         let filter = self.filter.clone();
+        let keep = self.keep.clone();
         out.push_job(Box::new(move || {
-            decode_block(&decode_blob(&data)?, options, filter.as_ref())
+            let unpacked = decode_blob(&data)?;
+            let range = keep.and_then(|keep| packed_range(&data, &unpacked, &*keep));
+            if let Some(range) = range {
+                drop(unpacked);
+                return Ok(Decoded {
+                    block: Some(PbfBlock::new(data, range, options)),
+                    ..Decoded::default()
+                });
+            }
+            decode_block(&unpacked, options, filter.as_ref()).map(Decoded::from)
         }));
     }
 
@@ -195,7 +209,7 @@ fn decode_blob_header(data: &[u8], has_header: bool) -> Result<u64> {
 const LZMA_KEY: u32 = 4 << 3 | 2;
 const ZSTD_KEY: u32 = 7 << 3 | 2;
 
-fn decode_blob(data: &[u8]) -> Result<Cow<'_, [u8]>> {
+pub(crate) fn decode_blob(data: &[u8]) -> Result<Cow<'_, [u8]>> {
     let mut message = Message(data);
     let mut raw_size = 0;
     let mut compressed: &[u8] = b"";
@@ -324,7 +338,7 @@ fn uid(value: i32) -> u32 {
     value.max(0) as u32
 }
 
-fn decode_block(
+pub(crate) fn decode_block(
     data: &[u8],
     options: ReaderOptions,
     filter: Option<&Filter>,

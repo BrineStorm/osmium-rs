@@ -23,7 +23,7 @@ use crate::json::Json;
 use crate::json_parser;
 use crate::option_clean::OptionClean;
 use crate::polygon_file::{self, Failure, Kind, Outcome, config, member, number, text};
-use crate::program_options::{Group, Options, switch, value, values};
+use crate::program_options::{self, Group, Options, switch, value, values};
 use crate::util::{self, parse_box};
 use osmium_oxide::area::Rings;
 use osmium_oxide::bounds::Bounds;
@@ -33,9 +33,13 @@ use osmium_oxide::location::Location;
 use osmium_oxide::reader::Reader;
 use osmium_oxide::types::EntityBits;
 use osmium_oxide::{Error, Result, options};
+use std::collections::HashSet;
 use std::io::Write;
 
-const MAX_EXTRACTS: usize = 500;
+const MAX_EXTRACTS: u32 = 500;
+
+/// The numbers of the extracts have two bytes.
+const MAX_MAX_EXTRACTS: u32 = 65_535;
 
 struct CommandExtract {
     common: Common,
@@ -50,6 +54,7 @@ struct CommandExtract {
     strategy: Vec<u8>,
     with_history: bool,
     set_bounds: bool,
+    max_extracts: u32,
 }
 
 pub fn setup(args: Vec<Vec<u8>>, out: &mut dyn Write) -> Setup {
@@ -80,7 +85,14 @@ pub fn setup(args: Vec<Vec<u8>>, out: &mut dyn Write) -> Setup {
             cmd::output_options(),
         ],
         positional: vec![cmd::single_input()],
-        hidden: Vec::new(),
+        hidden: vec![
+            program_options::number(
+                "max-extracts",
+                "Maximum number of extracts in the config file, up to 65535",
+            )
+            .with_default("500")
+            .added(),
+        ],
     };
     let usage = "--config CONFIG-FILE [OPTIONS] OSM-FILE\n       \
                  {program} extract --bbox LEFT,BOTTOM,RIGHT,TOP [OPTIONS] OSM-FILE\n       \
@@ -105,7 +117,13 @@ pub fn setup(args: Vec<Vec<u8>>, out: &mut dyn Write) -> Setup {
             .to_vec(),
         with_history: matches.has("with-history"),
         set_bounds: matches.has("set-bounds"),
+        max_extracts: matches.number("max-extracts").unwrap_or(MAX_EXTRACTS),
     };
+    if !(1..=MAX_MAX_EXTRACTS).contains(&command.max_extracts) {
+        return Err(Error::new(format!(
+            "The --max-extracts option needs a number from 1 to {MAX_MAX_EXTRACTS}."
+        )));
+    }
     let sources = ["config", "bbox", "polygon"];
     if sources.iter().filter(|name| matches.has(name)).count() > 1 {
         return Err(Error::new(
@@ -374,6 +392,19 @@ impl CommandExtract {
         Ok(())
     }
 
+    /// Files that are opened again for every write need different names.
+    fn check_names(&self) -> Result<()> {
+        let mut names = HashSet::new();
+        for extract in &self.extracts {
+            let name = &extract.file.filename[..];
+            if !names.insert(name) {
+                let text = [b"Two extracts have the same output file '", name, b"'."];
+                return Err(Error::parts(&text));
+            }
+        }
+        Ok(())
+    }
+
     fn show_extracts(&self) -> Result<()> {
         let verbose = &self.common.verbose;
         verbose.line(&[b"Extracts:"]);
@@ -472,10 +503,15 @@ impl Command for CommandExtract {
                 "No extract specified in config file or on the command line.",
             ));
         }
-        if self.extracts.len() > MAX_EXTRACTS {
+        if self.extracts.len() > self.max_extracts as usize {
             return Err(Error::new(format!(
-                "Too many extracts specified in config file (Maximum: {MAX_EXTRACTS})."
+                "Too many extracts specified in config file (Maximum: {}).",
+                self.max_extracts
             )));
+        }
+        let are_many = self.extracts.len() > MAX_EXTRACTS as usize;
+        if are_many {
+            self.check_names()?;
         }
         self.show_extracts()?;
         if self.output.overwrites() {
@@ -494,7 +530,11 @@ impl Command for CommandExtract {
                 header.boxes.push(extract.envelope());
             }
             cmd::set_header_options(&mut header, &input, &extract.header_options);
-            let writer = self.output.open_file(&extract.file, header)?;
+            let writer = if are_many {
+                self.output.open_one_of_many(&extract.file, header)?
+            } else {
+                self.output.open_file(&extract.file, header)?
+            };
             extract.open(writer, &self.clean);
         }
         let is_shown = self.common.display_progress(&self.inputs.files);

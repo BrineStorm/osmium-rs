@@ -39,6 +39,7 @@ mod opl_output;
 pub mod options;
 mod output;
 mod parallel;
+pub mod pbf_block;
 mod pbf_input;
 mod pbf_output;
 pub mod progress_bar;

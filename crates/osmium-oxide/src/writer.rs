@@ -15,8 +15,10 @@ use crate::header::Header;
 use crate::object::{Diff, Entity, Object};
 use crate::output::{self, OutputFormat};
 use crate::parallel::{Pool, Task};
+use crate::pbf_block::PbfBlock;
 use std::fs;
 use std::io::{self, Write};
+use std::path::{Path, PathBuf};
 
 const BUFFER_SIZE: usize = 10 * 1024 * 1024;
 
@@ -57,25 +59,29 @@ impl Compressor {
 
 /// Compresses a part of the file while the next one is prepared.
 struct Packer {
-    thread: Pool,
+    /// Without one the parts are compressed at once.
+    thread: Option<Pool>,
     /// Missing while a task has it.
     compressor: Option<Compressor>,
     task: Option<Task<(Compressor, Vec<u8>)>>,
+    /// The previous part when there is no thread.
+    packed: Vec<u8>,
 }
 
 impl Packer {
-    fn new(compressor: Compressor) -> Self {
+    fn new(compressor: Compressor, thread: Option<Pool>) -> Self {
         Self {
-            thread: Pool::new(1),
+            thread,
             compressor: Some(compressor),
             task: None,
+            packed: Vec::new(),
         }
     }
 
     /// Waits for the previous part and returns it.
     fn wait(&mut self) -> Vec<u8> {
         let Some(task) = self.task.take() else {
-            return Vec::new();
+            return std::mem::take(&mut self.packed);
         };
         let (compressor, packed) = task.wait();
         self.compressor = Some(compressor);
@@ -83,12 +89,18 @@ impl Packer {
     }
 
     fn start(&mut self, text: Vec<u8>, last: bool) {
-        if let Some(mut compressor) = self.compressor.take() {
-            self.task = Some(self.thread.run(move || {
-                let packed = compressor.pack(text, last);
-                (compressor, packed)
-            }));
-        }
+        let Some(mut compressor) = self.compressor.take() else {
+            return;
+        };
+        let Some(thread) = &self.thread else {
+            self.packed = compressor.pack(text, last);
+            self.compressor = Some(compressor);
+            return;
+        };
+        self.task = Some(thread.run(move || {
+            let packed = compressor.pack(text, last);
+            (compressor, packed)
+        }));
     }
 }
 
@@ -105,8 +117,15 @@ pub fn create_file(name: &[u8], overwrite: bool) -> Result<fs::File> {
     opened.map_err(|e| Error::system([b"Open failed for '", name, b"'"].concat(), &e))
 }
 
+/// Opens a file again to write at its end.
+fn reopen(path: &Path) -> io::Result<fs::File> {
+    fs::OpenOptions::new().append(true).open(path)
+}
+
 enum Sink {
     File(fs::File),
+    /// A file that is open only while something is written.
+    Closed(PathBuf),
     Other(Box<dyn Write>),
 }
 
@@ -114,6 +133,8 @@ impl Sink {
     fn write(&mut self, data: &[u8]) -> Result<()> {
         let result = match self {
             Self::File(file) => file.write_all(data),
+            Self::Closed(_) if data.is_empty() => Ok(()),
+            Self::Closed(path) => reopen(path).and_then(|mut file| file.write_all(data)),
             Self::Other(other) => other.write_all(data),
         };
         result.map_err(|e| Error::system("Write failed", &e))
@@ -150,13 +171,29 @@ pub struct Writer {
 
 impl Writer {
     pub fn new(file: &File, header: Header, options: WriterOptions) -> Result<Self> {
+        Self::open(file, header, options, false)
+    }
+
+    /// Like `new`, but the file is open only while something is written, and
+    /// no thread is used for its compression. This allows more files than a
+    /// process can have open at the same time.
+    pub fn one_of_many(file: &File, header: Header, options: WriterOptions) -> Result<Self> {
+        Self::open(file, header, options, true)
+    }
+
+    fn open(file: &File, header: Header, options: WriterOptions, is_closed: bool) -> Result<Self> {
         file.check()?;
         let format = output::create(file)?;
         let compressor = Compressor::new(file.compression);
         let sink = if file.filename.is_empty() {
             Sink::Other(Box::new(io::stdout()))
         } else {
-            Sink::File(create_file(&file.filename, options.overwrite)?)
+            let created = create_file(&file.filename, options.overwrite)?;
+            if is_closed {
+                Sink::Closed(file::path(&file.filename))
+            } else {
+                Sink::File(created)
+            }
         };
         Ok(Self::with_sink(
             format,
@@ -187,7 +224,10 @@ impl Writer {
             format,
             packer: match compressor {
                 Compressor::None => None,
-                _ => Some(Packer::new(compressor)),
+                _ => {
+                    let has_thread = !matches!(sink, Sink::Closed(_));
+                    Some(Packer::new(compressor, has_thread.then(|| Pool::new(1))))
+                }
             },
             sink,
             is_broken: false,
@@ -322,6 +362,19 @@ impl Writer {
         })
     }
 
+    /// Writes a block as it is in another PBF file. The caller must know that
+    /// the options for the output fit its contents.
+    pub fn write_block(&mut self, block: &PbfBlock) -> Result<()> {
+        self.step(|writer| {
+            writer.do_flush()?;
+            writer.check()?;
+            if !writer.format.add_blob(&block.blob, &mut writer.text) {
+                return Err(Error::new("Only PBF files have blocks"));
+            }
+            writer.send(false)
+        })
+    }
+
     /// Starts to pack the last objects, so that `close` has less to wait for.
     /// Writes nothing.
     pub fn prepare_close(&mut self) {
@@ -375,7 +428,10 @@ impl Writer {
                 Sink::File(file) if writer.fsync => file
                     .sync_all()
                     .map_err(|e| Error::system("Fsync failed", &e)),
-                Sink::File(_) => Ok(()),
+                Sink::Closed(path) if writer.fsync => reopen(path)
+                    .and_then(|file| file.sync_all())
+                    .map_err(|e| Error::system("Fsync failed", &e)),
+                Sink::File(_) | Sink::Closed(_) => Ok(()),
                 Sink::Other(other) => other.flush().map_err(|e| Error::system("Write failed", &e)),
             }
         })?;

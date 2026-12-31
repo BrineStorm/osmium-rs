@@ -45,7 +45,7 @@ osmium-rs export city.osm.pbf -o city.geojson
 osmium-rs apply-changes map.osm.pbf changes.osc.gz -o new.osm.pbf
 ```
 
-`osmium-rs help` lists all commands, and `osmium-rs COMMAND --help` shows the options of one. The [manual](https://osmcode.org/osmium-tool/manual.html) of osmium-tool explains them.
+`osmium-rs help` lists all commands, and `osmium-rs COMMAND --help` shows the options of one. The [manual](https://osmcode.org/osmium-tool/manual.html) of osmium-tool explains them. Options that only the port has are under `MORE OPTIONS`.
 
 ## Formats
 

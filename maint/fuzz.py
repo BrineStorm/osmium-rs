@@ -65,6 +65,7 @@ OUTPUTS = [
 ]
 # The name of the output file, for a part of the runs.
 WRITTEN = "written.data"
+BLOCKS = "blocks.pbf"
 
 # Several regions for one run of extract. The first two are the same, the others
 # overlap, have a hole or contain nothing.
@@ -530,6 +531,28 @@ def adds_only_same_ids(original, port, history):
     return has_more and at == len(original)
 
 
+def copies_blocks(port, command, folder):
+    """Whether apply-changes gives the same objects when it copies blocks."""
+    names = [name for name in command if name.startswith(("in.", "in2."))]
+    # The name of the file for stdin is the last argument.
+    names.sort(key=lambda name: name.startswith("in2."))
+    if command[0] != "apply-changes" or "-H" in command or len(names) != 2:
+        return True
+    if ".pbf" not in names[0]:
+        return True
+    outputs = []
+    for options in ([], ["--copy-blocks"]):
+        apply = ["apply-changes", *names, "-f", "pbf", "-O", "-o", BLOCKS, *options]
+        result = Result(port, apply, folder)
+        if result.code == 0:
+            result = Result(port, ["cat", BLOCKS, "-F", "pbf", "-f", "opl"], folder)
+        # Copied blocks are not checked completely.
+        if result.code != 0 and not result.crashed and not options:
+            return True
+        outputs.append((result.code, result.out))
+    return outputs[0] == outputs[1]
+
+
 def failure(original, port):
     """How the port failed, or None."""
     if b"panicked at" in port.err:
@@ -614,6 +637,8 @@ def work(arguments, seeds, number, end):
             kind = compare(command, original, port)
         else:
             kind = failure(original, port)
+        if kind is None and not copies_blocks(arguments.port, command, folder):
+            kind = "copied blocks"
         if kind is None:
             continue
         # Strings in PBF files end at a zero byte, see docs/STATUS.md.

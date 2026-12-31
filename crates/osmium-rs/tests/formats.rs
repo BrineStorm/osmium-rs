@@ -1,5 +1,11 @@
 //! Commands give the same output for the same data in every input format.
 
+use osmium_oxide::buffer::Buffer;
+use osmium_oxide::file::File;
+use osmium_oxide::header::Header;
+use osmium_oxide::location::Location;
+use osmium_oxide::object::{Data, Entity, Object};
+use osmium_oxide::writer::{Writer, WriterOptions};
 use std::fmt::Write;
 use std::fs;
 use std::path::Path;
@@ -646,5 +652,245 @@ fn usage_texts_have_the_name_of_the_program() {
             let line = line.trim_start_matches("Usage:").trim_start();
             assert!(line.starts_with(&format!("osmium-rs {command} ")), "{line}");
         }
+    }
+}
+
+/// More outputs than a process can usually have open are the same as those of
+/// several runs with fewer outputs.
+#[test]
+fn more_than_500_extracts() {
+    let folder = Path::new(env!("CARGO_TARGET_TMPDIR")).join("many");
+    fs::create_dir_all(&folder).unwrap();
+    let mut opl = String::new();
+    for id in 1..=4000 {
+        writeln!(opl, "n{id} v1 x{} y{}", id % 80, id / 80).unwrap();
+    }
+    for id in 1..=3000 {
+        writeln!(opl, "w{id} v1 Nn{id},n{},n{}", id + 1, id + 81).unwrap();
+    }
+    let file = |name: &str| folder.join(name).to_str().unwrap().to_string();
+    let input = file("input.opl");
+    fs::write(&input, opl).unwrap();
+    let name = |at: usize| format!("{at}.{}", ["opl", "osm.gz", "pbf", "osm.bz2"][at % 4]);
+    let run = |directory: &str, numbers: std::ops::Range<usize>, options: &[&str]| {
+        let directory = folder.join(directory);
+        fs::create_dir_all(&directory).unwrap();
+        let extracts: Vec<_> = numbers
+            .map(|at| {
+                let (x, y) = (at % 78, at / 78 * 3);
+                let output = name(at);
+                format!(
+                    r#"{{"output": "{output}", "bbox": [{x}, {y}, {}, {}]}}"#,
+                    x + 2,
+                    y + 3
+                )
+            })
+            .collect();
+        let config = format!(r#"{{"extracts": [{}]}}"#, extracts.join(","));
+        let config_file = file("config.json");
+        fs::write(&config_file, config).unwrap();
+        let directory = directory.to_str().unwrap();
+        let args = ["extract", &input, "-c", &config_file, "-O", "-d", directory];
+        osmium(&[&args[..], options].concat()).0
+    };
+    let count = 1100;
+    assert_eq!(run("all", 0..count, &[]), Some(1));
+    assert_eq!(run("all", 0..count, &["--max-extracts=1099"]), Some(1));
+    assert_eq!(run("all", 0..count, &["--max-extracts=0"]), Some(2));
+    assert_eq!(run("all", 0..count, &["--max-extracts=65536"]), Some(2));
+    let options = ["--max-extracts=1100", "--fsync"];
+    assert_eq!(run("all", 0..count, &options), Some(0));
+    // Fewer files than the usual limit of a process on macOS.
+    for start in (0..count).step_by(200) {
+        let numbers = start..count.min(start + 200);
+        assert_eq!(run("parts", numbers, &[]), Some(0));
+    }
+    for at in 0..count {
+        let [all, part] = ["all", "parts"].map(|directory| {
+            let path = folder.join(directory).join(name(at));
+            fs::read(path).unwrap()
+        });
+        assert!(!all.is_empty() && all == part, "{at}");
+    }
+    let same = vec![r#"{"output": "same.opl", "bbox": [1, 1, 2, 2]}"#; 501];
+    let config = file("same.json");
+    fs::write(&config, format!(r#"{{"extracts": [{}]}}"#, same.join(","))).unwrap();
+    let directory = folder.to_str().unwrap();
+    let args = ["extract", &input, "-c", &config, "-O", "-d", directory];
+    let args = [&args[..], &["--max-extracts=501"]].concat();
+    assert_eq!(osmium(&args).0, Some(1));
+    assert!(!folder.join("same.opl").exists());
+}
+
+/// Files that are closed after every write have the same contents.
+#[test]
+fn one_of_many_writers() {
+    let folder = Path::new(env!("CARGO_TARGET_TMPDIR"));
+    let options = WriterOptions {
+        overwrite: true,
+        fsync: false,
+    };
+    for format in ["opl", "opl.gz", "opl.bz2", "osm.gz", "pbf"] {
+        let [usual, many] = [false, true].map(|is_many| {
+            let path = folder.join(format!("writer-{is_many}.{format}"));
+            let file = File::new(path.to_str().unwrap().as_bytes(), b"");
+            let open = if is_many {
+                Writer::one_of_many
+            } else {
+                Writer::new
+            };
+            let mut writer = open(&file, Header::default(), options).unwrap();
+            for part in 0..5 {
+                let mut buffer = Buffer::new(10_000_000);
+                for id in 1..=9000 {
+                    let mut node = Object::new(Data::Node(Location::default()));
+                    node.id = part * 9000 + id;
+                    assert!(buffer.push(Entity::Object(node)).is_none());
+                }
+                writer.write(&buffer).unwrap();
+            }
+            writer.close().unwrap();
+            fs::read(path).unwrap()
+        });
+        assert!(!many.is_empty() && usual == many, "{format}");
+    }
+}
+
+/// The help shows the options that were added in the port.
+#[test]
+fn more_options_in_the_help() {
+    for (command, option) in [
+        ("apply-changes", Some("--copy-blocks")),
+        ("extract", Some("--max-extracts")),
+        ("sort", None),
+        ("cat", None),
+    ] {
+        let help = String::from_utf8(osmium(&[command, "-h"]).1).unwrap();
+        let more = help.split_once("MORE OPTIONS:").map(|(_, more)| more);
+        assert_eq!(more.is_some(), option.is_some(), "{command}");
+        assert!(option.is_none_or(|option| more.unwrap().contains(option)));
+        assert!(!help.contains("--strategy") || command == "extract");
+    }
+    let folder = Path::new(env!("CARGO_TARGET_TMPDIR")).join("named");
+    fs::create_dir_all(&folder).unwrap();
+    let copy = folder.join(format!("osmium{}", std::env::consts::EXE_SUFFIX));
+    fs::copy(env!("CARGO_BIN_EXE_osmium-rs"), &copy).unwrap();
+    let help = Command::new(copy).args(["extract", "-h"]).output().unwrap();
+    let help = String::from_utf8(help.stdout).unwrap();
+    assert!(help.contains("--set-bounds") && !help.contains("--max-extracts"));
+}
+
+/// The objects are the same as without the option.
+#[test]
+fn copied_blocks_in_apply_changes() {
+    let folder = Path::new(env!("CARGO_TARGET_TMPDIR")).join("blocks");
+    fs::create_dir_all(&folder).unwrap();
+    let file = |name: &str| folder.join(name).to_str().unwrap().to_string();
+    let run = |args: &[&str]| {
+        let (code, out) = osmium(args);
+        assert_eq!(code, Some(0), "{args:?}");
+        out
+    };
+    // A block has 8000 objects. All ids are even.
+    let mut opl = String::new();
+    let mut twice = String::new();
+    for id in 1..=17_000 {
+        let node = format!("n{} v2 dV t2020-01-01T00:00:00Z x{} y1\n", id * 2, id % 90);
+        opl += &node;
+        twice += &node;
+        if id == 8000 {
+            twice += &node.replace("v2", "v1");
+        }
+    }
+    for id in 1..=8500 {
+        writeln!(opl, "w{} v2 Thighway=road Nn2,n{}", id * 2, id * 2 + 2).unwrap();
+    }
+    opl += "r2 v2 Ttype=site Mn2@,w4@a\nr4 v2 Mr2@\n";
+    let unsorted = format!("{opl}n-4 v1 x1 y1\nn0 v1 x1 y1\nn3 v1 x1 y1\nn2 v1 x1 y1\n");
+    let input = |name: &str, text: &str, options: &[&str]| {
+        let opl = file("input.opl");
+        fs::write(&opl, text).unwrap();
+        let output = file(name);
+        run(&[&["cat", &opl, "-O", "-o", &output], options].concat());
+        output
+    };
+    let plain = input("plain.osm.pbf", &opl, &[]);
+    let double = file("double.osm.pbf");
+    run(&["cat", &plain, &plain, "-O", "-o", &double]);
+    let with_locations = file("locations.osm.pbf");
+    let args = ["add-locations-to-ways", &plain, "-O", "-o", &with_locations];
+    run(&args);
+    let format = |options| input(&format!("{options}.osm.pbf"), &opl, &["-f", options]);
+    let inputs = [
+        format("pbf,pbf_compression=none"),
+        format("pbf,pbf_compression=lz4"),
+        format("pbf,pbf_dense_nodes=false"),
+        format("pbf,add_metadata=false"),
+        format("osh.pbf"),
+        input("twice.osm.pbf", &twice, &[]),
+        input("unsorted.osm.pbf", &unsorted, &[]),
+        double,
+        with_locations,
+        plain.clone(),
+    ];
+    let changes = [
+        "",
+        // The ends of blocks.
+        "n2 v3 dV x1 y1\nn16000 v3 dV x2 y2\nw16002 v3 dD\n",
+        // Between blocks, and before and after all objects.
+        "n0 v1 dV x1 y1\nn-3 v1 dV x3 y3\nn1 v1 dV x1 y1\nn16001 v1 dV x4 y4\n\
+         n16001 v2 dV x5 y5\nn90001 v1 dV x6 y6\nw1 v1 dV Nn1,n2\nw16001 v1 dD\n\
+         w90001 v1 dV Nn1\nr1 v1 dV\nr9 v1 dV\n",
+        // Older than the objects in the file, and the same.
+        "n16002 v1 dD\nn32000 v2 dV t2020-01-01T00:00:00Z x7 y7\nw2 v1 dD\nr4 v3 dD\n",
+    ];
+    let normal = file("normal.osm.pbf");
+    let copied = file("copied.osm.pbf");
+    let apply = |input: &str, change: &str, output: &str, options: &[&str]| {
+        let args = ["apply-changes", input, change, "-O", "-o", output];
+        osmium(&[&args[..], options].concat()).0
+    };
+    let change_files = changes.iter().enumerate().map(|(number, change)| {
+        let name = file(&format!("{number}.osc.opl"));
+        fs::write(&name, change).unwrap();
+        name
+    });
+    let change_files: Vec<_> = change_files.collect();
+    for input in &inputs {
+        for change in &change_files {
+            assert_eq!(apply(input, change, &normal, &[]), Some(0));
+            let code = apply(input, change, &copied, &["--copy-blocks"]);
+            assert_eq!(code, Some(0), "{input} {change}");
+            let [a, b] = [&normal, &copied].map(|name| run(&["cat", name, "-f", "opl"]));
+            assert!(a == b, "{input} {change}");
+        }
+        // Several files with changes.
+        let [first, second, third] = [3, 1, 2].map(|number| &change_files[number][..]);
+        let more = [second, third, "--copy-blocks"];
+        assert_eq!(apply(input, first, &normal, &more[..2]), Some(0));
+        assert_eq!(apply(input, first, &copied, &more), Some(0));
+        let [a, b] = [&normal, &copied].map(|name| run(&["cat", name, "-f", "opl"]));
+        assert!(a == b, "{input}");
+    }
+    // Copied blocks stay without compression.
+    let input = &inputs[0];
+    let data = fs::read(input).unwrap();
+    let end = |name: &str| fs::read(name).unwrap().ends_with(&data[data.len() / 2..]);
+    fs::write(&change_files[0], "n2 v3 dD\n").unwrap();
+    let option = "--copy-blocks";
+    assert_eq!(apply(input, &change_files[0], &copied, &[option]), Some(0));
+    assert!(end(&copied));
+    for options in [
+        &["--with-history"][..],
+        &["--redact"],
+        &["--locations-on-ways"],
+        &["-f", "opl"],
+        &["-F", "opl"],
+        &["-f", "pbf,add_metadata=false"],
+        &["-f", "pbf,locations_on_ways=true"],
+    ] {
+        let options = [options, &[option]].concat();
+        let code = apply(&plain, &change_files[0], &copied, &options);
+        assert_eq!(code, Some(2), "{options:?}");
     }
 }
