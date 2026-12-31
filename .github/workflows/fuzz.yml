@@ -1,15 +1,13 @@
 name: Fuzz
 
 # Compares the port with the original on damaged files or on a map. It is
-# started by hand to save minutes of GitHub Actions.
+# started by hand.
 on:
   workflow_dispatch:
     inputs:
       minutes:
-        description: Minutes of fuzzing
-        type: choice
-        options: ["5", "10", "15"]
-        default: "5"
+        description: Minutes of fuzzing, at most 330
+        default: "170"
 
       map:
         description: Compare on the map of a country instead
@@ -27,7 +25,7 @@ concurrency:
 jobs:
   fuzz:
     runs-on: ubuntu-24.04
-    timeout-minutes: 40
+    timeout-minutes: 360
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -80,10 +78,13 @@ jobs:
           exit "${status:-0}"
       - name: Fuzz
         if: inputs.map == 'no'
-        timeout-minutes: 20
+        timeout-minutes: 335
         env:
           MINUTES: ${{ inputs.minutes }}
-        run: python3 maint/fuzz.py target/original/src/osmium target/release/osmium-rs --minutes "$MINUTES"
+        run: |
+          case $MINUTES in '' | *[!0-9]* | 0* | ????*) echo "minutes is not a number from 1 to 330"; exit 1 ;; esac
+          [ "$MINUTES" -le 330 ] || { echo "minutes is above 330"; exit 1; }
+          python3 maint/fuzz.py target/original/src/osmium target/release/osmium-rs --minutes "$MINUTES"
       - name: Summary
         if: always()
         run: test ! -e target/fuzz/summary.txt || sed 's/^/    /' target/fuzz/summary.txt >> "$GITHUB_STEP_SUMMARY"
