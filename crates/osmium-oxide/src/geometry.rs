@@ -148,9 +148,9 @@ pub fn wkb_line(out: &mut Vec<u8>, id: i64, nodes: &[NodeRef]) -> Result<()> {
 pub fn wkb_multipolygon(out: &mut Vec<u8>, rings: &[Ring]) -> Result<()> {
     let mut wkb = Wkb(out);
     wkb.header(WKB_MULTIPOLYGON);
-    let polygons = rings.chunk_by(|_, next| !next.is_outer);
-    wkb.count(polygons.clone().count())?;
-    for polygon in polygons {
+    let polygons = || rings.chunk_by(|_, next| !next.is_outer);
+    wkb.count(polygons().count())?;
+    for polygon in polygons() {
         wkb.header(WKB_POLYGON);
         wkb.count(polygon.len())?;
         for ring in polygon {

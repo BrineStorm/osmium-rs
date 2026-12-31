@@ -3,9 +3,9 @@ resolver = "3"
 members = ["crates/osmium-oxide", "crates/osmium-rs"]
 
 [workspace.package]
-version = "0.1.0"
+version = "0.1.1"
 edition = "2024"
-rust-version = "1.97"
+rust-version = "1.88"
 repository = "https://github.com/BrineStorm/osmium-rs"
 
 [workspace.lints.rust]

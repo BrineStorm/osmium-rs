@@ -262,10 +262,10 @@ impl Indexes {
             id.clear();
             let read = file.by_ref().take(8).read_to_end(&mut id);
             read.map_err(|e| open_error(&name, &e))?;
-            match id.as_array() {
-                Some(id) => map.load(i64::from_le_bytes(*id)),
-                None if id.is_empty() => return Ok(()),
-                None => {
+            match <[u8; 8]>::try_from(id.as_slice()) {
+                Ok(id) => map.load(i64::from_le_bytes(id)),
+                Err(_) if id.is_empty() => return Ok(()),
+                Err(_) => {
                     return Err(Error::parts(&[
                         b"Index file '",
                         &name,

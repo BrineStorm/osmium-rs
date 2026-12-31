@@ -435,7 +435,10 @@ impl<R: Read> Ahead<R> {
             // The reader gets the error after the last part.
             let _ = self.load();
         }
-        let job = self.jobs.pop_front_if(|job| job.0 == position)?;
+        if self.jobs.front()?.0 != position {
+            return None;
+        }
+        let job = self.jobs.pop_front()?;
         match job.2 {
             _ if job.1 != block_size => None,
             Job::Running(task) => task.wait(),

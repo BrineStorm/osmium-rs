@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.1
+
+- The program and the library build with Rust 1.88 and newer
+
 ## 0.1.0
 
 A port of osmium-tool 1.19.1 and libosmium 2.23.1 to Rust.

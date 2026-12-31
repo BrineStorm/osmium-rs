@@ -4,7 +4,7 @@
 
 **osmium-tool for OpenStreetMap files, ported to pure Rust**
 
-[![CI](https://github.com/BrineStorm/osmium-rs/actions/workflows/ci.yml/badge.svg)](https://github.com/BrineStorm/osmium-rs/actions/workflows/ci.yml) [![osmium-tool 1.19.1](https://img.shields.io/badge/osmium--tool-1.19.1-informational)](https://github.com/osmcode/osmium-tool/releases/tag/v1.19.1) [![Rust 1.97+](https://img.shields.io/badge/rust-1.97%2B-orange?logo=rust)](https://www.rust-lang.org/) [![License](https://img.shields.io/badge/license-GPL--3.0--or--later-blue)](LICENSE.txt)
+[![CI](https://github.com/BrineStorm/osmium-rs/actions/workflows/ci.yml/badge.svg)](https://github.com/BrineStorm/osmium-rs/actions/workflows/ci.yml) [![osmium-tool 1.19.1](https://img.shields.io/badge/osmium--tool-1.19.1-informational)](https://github.com/osmcode/osmium-tool/releases/tag/v1.19.1) [![Rust 1.88+](https://img.shields.io/badge/rust-1.88%2B-orange?logo=rust)](https://www.rust-lang.org/) [![License](https://img.shields.io/badge/license-GPL--3.0--or--later-blue)](LICENSE.txt)
 
 All commands of osmium-tool · 374 of 374 checks of its test suite pass · No C or C++ libraries
 
@@ -18,7 +18,7 @@ osmium-rs is a command line program that converts, filters, sorts and compares O
 
 The [releases](https://github.com/BrineStorm/osmium-rs/releases) have the program for Windows, Linux and macOS. The archives have signed provenance, and `gh attestation verify FILE --repo BrineStorm/osmium-rs` checks it.
 
-With Rust 1.97 or newer, Cargo builds and installs it.
+With Rust 1.88 or newer, Cargo builds and installs it.
 
 ```sh
 cargo install osmium-rs

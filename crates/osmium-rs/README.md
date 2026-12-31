@@ -6,7 +6,7 @@ The program `osmium` converts, filters, sorts and compares OpenStreetMap files a
 cargo install osmium-rs
 ```
 
-This needs Rust 1.97 or newer. The [releases](https://github.com/BrineStorm/osmium-rs/releases) have the program for Windows, Linux and macOS.
+This needs Rust 1.88 or newer. The [releases](https://github.com/BrineStorm/osmium-rs/releases) have the program for Windows, Linux and macOS.
 
 ```sh
 # Keep only the roads

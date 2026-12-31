@@ -258,6 +258,22 @@ class Seeds:
             sys.exit("sample files are missing, run maint/fetch-upstream.sh")
 
 
+def without_short_end(data):
+    """Leaves out the bzip2 streams that begin in the last 5000 bytes, except the first."""
+    rest = data
+    while True:
+        stream = bz2.BZ2Decompressor()
+        try:
+            stream.decompress(rest)
+        except (OSError, ValueError):
+            return data
+        if not stream.eof or not stream.unused_data.startswith(b"BZh"):
+            return data
+        rest = stream.unused_data
+        if len(rest) <= 5000:
+            return data[: -len(rest)]
+
+
 def damage(rng, data, others):
     for _ in range(rng.choice([1, 1, 1, 2, 4, 8])):
         at = rng.randrange(len(data) + 1)
@@ -339,6 +355,8 @@ def make_case(rng, seeds, folder):
                 data = gzip.compress(data, mtime=0) if packed == ".gz" else bz2.compress(data)
             if rng.random() < 0.3:
                 data = damage(rng, data, [data])
+                if packed == ".bz2" and not is_plain:
+                    data = without_short_end(data)
         names[name] = f"{name.lower()}.{chosen}"
         (folder / names[name]).write_bytes(data)
     suffix, data = rng.choice(seeds.polygons)
