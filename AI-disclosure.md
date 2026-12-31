@@ -2,7 +2,7 @@
 
 ## What this project contains
 
-This is a port of osmium-tool and libosmium to Rust. It consists of **source code** for the library `osmium-oxide` and the program `osmium`, plus **tests**, **maintenance scripts** and **documentation**. The program calls no AI model and ships no AI-generated data.
+This is a port of osmium-tool and libosmium to Rust. It consists of **source code** for the library `osmium-oxide` and the program `osmium-rs`, plus **tests**, **maintenance scripts** and **documentation**. The program calls no AI model and ships no AI-generated data.
 
 ## AI tool usage by asset type
 

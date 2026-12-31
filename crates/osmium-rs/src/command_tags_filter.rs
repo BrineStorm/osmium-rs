@@ -81,7 +81,7 @@ pub fn setup(args: Vec<Vec<u8>>, out: &mut dyn Write) -> Setup {
         hidden: Vec::new(),
     };
     let usage = "[OPTIONS] OSM-FILE FILTER-EXPRESSION...\n       \
-                 osmium tags-filter [OPTIONS] --expressions=FILE OSM-FILE";
+                 {program} tags-filter [OPTIONS] --expressions=FILE OSM-FILE";
     let parsed = Common::parse("tags-filter", usage, &options, args, out)?;
     let Some((mut common, matches)) = parsed else {
         return Ok(None);

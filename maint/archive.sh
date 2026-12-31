@@ -23,8 +23,8 @@ python=python3
 "$python" -c "" 2> /dev/null || python=python
 
 case "$target" in
-  *windows*) exe=osmium.exe file="$name.zip" ;;
-  *) exe=osmium file="$name.tar.gz" ;;
+  *windows*) exe=osmium-rs.exe file="$name.zip" ;;
+  *) exe=osmium-rs file="$name.tar.gz" ;;
 esac
 mkdir "$out/$name"
 cp "${TARGET_DIR:-target}/$target/release/$exe" LICENSE.txt README.md CHANGELOG.md "$out/$name/"

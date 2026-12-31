@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Finds commands whose time grows faster than their input.
 
-    python maint/growth.py target/release/osmium [objects]
+    python maint/growth.py target/release/osmium-rs [objects]
 
 Runs the commands with N, 2N and 4N objects in different orders. N is 20000
 if it is not given. SLOW marks a command that needs more than 7 times as long

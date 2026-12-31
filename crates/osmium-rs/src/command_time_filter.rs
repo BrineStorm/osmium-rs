@@ -49,7 +49,7 @@ pub fn setup(args: Vec<Vec<u8>>, out: &mut dyn Write) -> Setup {
         hidden: Vec::new(),
     };
     let usage = "[OPTIONS] OSM-HISTORY-FILE [TIME]\n       \
-                 osmium time-filter [OPTIONS] OSM-HISTORY-FILE FROM-TIME TO-TIME";
+                 {program} time-filter [OPTIONS] OSM-HISTORY-FILE FROM-TIME TO-TIME";
     let parsed = Common::parse("time-filter", usage, &options, args, out)?;
     let Some((mut common, matches)) = parsed else {
         return Ok(None);

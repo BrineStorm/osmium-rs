@@ -24,7 +24,7 @@ use crate::json_parser;
 use crate::option_clean::OptionClean;
 use crate::polygon_file::{self, Failure, Kind, Outcome, config, member, number, text};
 use crate::program_options::{Group, Options, switch, value, values};
-use crate::util::parse_box;
+use crate::util::{self, parse_box};
 use osmium_oxide::area::Rings;
 use osmium_oxide::bounds::Bounds;
 use osmium_oxide::file::{File, Format, path};
@@ -83,8 +83,8 @@ pub fn setup(args: Vec<Vec<u8>>, out: &mut dyn Write) -> Setup {
         hidden: Vec::new(),
     };
     let usage = "--config CONFIG-FILE [OPTIONS] OSM-FILE\n       \
-                 osmium extract --bbox LEFT,BOTTOM,RIGHT,TOP [OPTIONS] OSM-FILE\n       \
-                 osmium extract --polygon POLYGON-FILE [OPTIONS] OSM-FILE";
+                 {program} extract --bbox LEFT,BOTTOM,RIGHT,TOP [OPTIONS] OSM-FILE\n       \
+                 {program} extract --polygon POLYGON-FILE [OPTIONS] OSM-FILE";
     let parsed = Common::parse("extract", usage, &options, args, out)?;
     let Some((mut common, matches)) = parsed else {
         return Ok(None);
@@ -478,6 +478,13 @@ impl Command for CommandExtract {
             )));
         }
         self.show_extracts()?;
+        if self.output.overwrites() {
+            let outputs = self
+                .extracts
+                .iter()
+                .map(|extract| &extract.file.filename[..]);
+            util::check_outputs(outputs, [&self.inputs.file().filename])?;
+        }
         let strategy = Strategy::new(&self.strategy, &self.options, self.with_history)?;
         strategy.show_arguments(&self.common.verbose);
         let (header, input) = self.headers()?;

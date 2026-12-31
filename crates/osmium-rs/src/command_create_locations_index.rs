@@ -18,6 +18,7 @@
 
 use crate::cmd::{self, Command, Common, Inputs, Setup};
 use crate::program_options::{Group, Matches, Options, switch, value};
+use crate::util;
 use osmium_oxide::file::path;
 use osmium_oxide::location_index::DenseFile;
 use osmium_oxide::object::{Data, Entity};
@@ -68,10 +69,15 @@ pub fn setup(args: Vec<Vec<u8>>, out: &mut dyn Write) -> Setup {
         return Ok(None);
     };
     common.setup_progress(&matches)?;
+    let inputs = Inputs::single(&matches)?;
+    let index_file = index_file(&matches)?;
+    if matches.has("update") {
+        util::check_outputs([&index_file[..]], matches.values("input-filename"))?;
+    }
     Ok(Some(Box::new(CreateLocationsIndex {
         common,
-        inputs: Inputs::single(&matches)?,
-        index_file: index_file(&matches)?,
+        inputs,
+        index_file,
         update: matches.has("update"),
     })))
 }

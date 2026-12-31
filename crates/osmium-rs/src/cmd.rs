@@ -16,8 +16,8 @@
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 //! What the commands have in common.
 
-use crate::commands;
 use crate::program_options::{Group, Matches, Opt, Options, switch, value, values};
+use crate::{commands, program_name, util};
 use osmium_oxide::file::File;
 use osmium_oxide::header::Header;
 use osmium_oxide::reader::Reader;
@@ -38,6 +38,16 @@ pub trait Command {
 
 /// `None` when there is nothing to run, for example after the help text.
 pub type Setup = Result<Option<Box<dyn Command>>>;
+
+/// The arguments with the names of files that a command still reads when it
+/// has begun to write. Files with ids, expressions, polygons and settings are
+/// read before that.
+const INPUTS: [&str; 4] = [
+    "input-filename",
+    "input-filenames",
+    "change-filenames",
+    "index-file",
+];
 
 /// The exit code that a shell shows for a program stopped by SIGPIPE. The
 /// program ends with it when nobody reads its output.
@@ -123,16 +133,24 @@ impl Common {
     ) -> Result<Option<(Self, Matches)>> {
         if matches.has("help") {
             let description = commands::description(name.as_bytes()).unwrap_or_default();
-            writeln!(out, "Usage: osmium {name} {arguments}\n\n{description}")
+            let program = program_name();
+            let arguments = arguments.replace("{program}", program);
+            writeln!(out, "Usage: {program} {name} {arguments}\n\n{description}")
                 .and_then(|()| options.print(out))
                 .and_then(|()| {
                     writeln!(
                         out,
-                        "\nUse 'osmium help {name}' to display the manual page."
+                        "\nUse '{program} help {name}' to display the manual page."
                     )
                 })
                 .map_err(output_error)?;
             return Ok(None);
+        }
+        // With a config file `extract` has other outputs and checks them later.
+        let has_output = matches.has("overwrite") && !(name == "extract" && matches.has("config"));
+        if let Some(output) = matches.value("output").filter(|_| has_output) {
+            let inputs = INPUTS.iter().flat_map(|name| matches.values(name));
+            util::check_outputs([output], inputs)?;
         }
         let mut common = Self {
             verbose: VerboseOutput::default(),
@@ -458,6 +476,10 @@ impl Output {
             },
             file,
         }
+    }
+
+    pub fn overwrites(&self) -> bool {
+        self.options.overwrite
     }
 
     /// The name as it was given.

@@ -12,7 +12,7 @@ All commands of osmium-tool · 374 of 374 checks of its test suite pass · No C 
 
 </div>
 
-osmium-rs is a command line program that converts, filters, sorts and compares OpenStreetMap files and cuts regions out of them. It is a port of [osmium-tool](https://osmcode.org/osmium-tool/) 1.19.1 to Rust. The program is called `osmium` and has the same commands, options, messages and exit codes, so it can replace osmium-tool in existing scripts.
+osmium-rs is a command line program that converts, filters, sorts and compares OpenStreetMap files and cuts regions out of them. It is a port of [osmium-tool](https://osmcode.org/osmium-tool/) 1.19.1 to Rust with the same commands, options, messages and exit codes.
 
 ## Install
 
@@ -24,26 +24,28 @@ With Rust 1.88 or newer, Cargo builds and installs it.
 cargo install osmium-rs
 ```
 
+The program is called `osmium-rs` and can be installed next to osmium-tool. A copy or link of it named `osmium` replaces osmium-tool in existing scripts.
+
 ## Examples
 
 ```sh
 # Convert PBF to XML with bzip2
-osmium cat map.osm.pbf -o map.osm.bz2
+osmium-rs cat map.osm.pbf -o map.osm.bz2
 
 # Keep only the roads
-osmium tags-filter map.osm.pbf w/highway -o roads.osm.pbf
+osmium-rs tags-filter map.osm.pbf w/highway -o roads.osm.pbf
 
 # Cut out a rectangle
-osmium extract -b 6.05,49.55,6.20,49.65 map.osm.pbf -o city.osm.pbf
+osmium-rs extract -b 6.05,49.55,6.20,49.65 map.osm.pbf -o city.osm.pbf
 
 # Export to GeoJSON
-osmium export city.osm.pbf -o city.geojson
+osmium-rs export city.osm.pbf -o city.geojson
 
 # Update a map with a change file
-osmium apply-changes map.osm.pbf changes.osc.gz -o new.osm.pbf
+osmium-rs apply-changes map.osm.pbf changes.osc.gz -o new.osm.pbf
 ```
 
-`osmium help` lists all commands, and `osmium COMMAND --help` shows the options of one. The [manual](https://osmcode.org/osmium-tool/manual.html) of osmium-tool explains them.
+`osmium-rs help` lists all commands, and `osmium-rs COMMAND --help` shows the options of one. The [manual](https://osmcode.org/osmium-tool/manual.html) of osmium-tool explains them.
 
 ## Formats
 
@@ -82,7 +84,7 @@ The default strategy of `extract` peaks at 80 MB, and `getid` at 73 MB. osmium-t
 
 ## Crates
 
-- `osmium-rs` is the program `osmium`, ported from osmium-tool.
+- `osmium-rs` is the program, ported from osmium-tool.
 - [`osmium-oxide`](crates/osmium-oxide/README.md) is the library, ported from libosmium.
 
 Neither crate has external dependencies or `unsafe` code.

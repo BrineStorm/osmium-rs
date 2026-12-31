@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.2
+
+- The program is now called `osmium-rs`, and as a copy or link named `osmium` it replaces osmium-tool in scripts
+- With `--overwrite` a command refuses to write over the OSM file that it reads
+
 ## 0.1.1
 
 - The program and the library build with Rust 1.88 and newer

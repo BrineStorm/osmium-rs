@@ -116,7 +116,7 @@ pub fn setup(args: Vec<Vec<u8>>, out: &mut dyn Write) -> Setup {
         hidden: Vec::new(),
     };
     let usage = "[OPTIONS] OSM-FILE [TAG-EXPRESSION...]\n       \
-                 osmium tags-count [OPTIONS] --expressions=FILE OSM-FILE";
+                 {program} tags-count [OPTIONS] --expressions=FILE OSM-FILE";
     let parsed = Common::parse("tags-count", usage, &options, args, out)?;
     let Some((mut common, matches)) = parsed else {
         return Ok(None);

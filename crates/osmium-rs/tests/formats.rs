@@ -11,7 +11,7 @@ const INPUT: &str = concat!(
 );
 
 fn osmium(args: &[&str]) -> (Option<i32>, Vec<u8>) {
-    let output = Command::new(env!("CARGO_BIN_EXE_osmium"))
+    let output = Command::new(env!("CARGO_BIN_EXE_osmium-rs"))
         .args(args)
         .output()
         .unwrap();
@@ -271,7 +271,7 @@ fn errors_in_osm_files_with_polygons() {
         let extracts = format!(r#"{{"extracts": [{{"output": "x.osm", "polygon": {polygon}}}]}}"#);
         fs::write(&config, extracts).unwrap();
         let run = |args: &[&str]| {
-            let mut command = Command::new(env!("CARGO_BIN_EXE_osmium"));
+            let mut command = Command::new(env!("CARGO_BIN_EXE_osmium-rs"));
             let output = command.arg("extract").args(args).output().unwrap();
             String::from_utf8(output.stderr)
                 .unwrap()
@@ -295,7 +295,7 @@ fn index_file_that_is_too_large_for_the_disk() {
     let folder = Path::new(env!("CARGO_TARGET_TMPDIR"));
     let [input, index] = ["large-id.opl", "large-id.idx"].map(|name| folder.join(name));
     fs::write(&input, "n1 x1 y1\nn17592186044416 x1 y1\n").unwrap();
-    let output = Command::new(env!("CARGO_BIN_EXE_osmium"))
+    let output = Command::new(env!("CARGO_BIN_EXE_osmium-rs"))
         .args(["create-locations-index", "--update", "-i"])
         .args([&index, &input])
         .output()
@@ -314,7 +314,7 @@ fn exit_code_with_a_pager() {
     fs::write(&input, "n1 x1 y1\n".repeat(200_000)).unwrap();
     // The pager `true` ends without reading anything.
     for (pager, code) in [("true", 141), ("wc", 0)] {
-        let status = Command::new(env!("CARGO_BIN_EXE_osmium"))
+        let status = Command::new(env!("CARGO_BIN_EXE_osmium-rs"))
             .arg("show")
             .arg(&input)
             .env("OSMIUM_PAGER", pager)
@@ -402,7 +402,7 @@ fn long_user_names_in_xml() {
 fn extract_from_many_blocks() {
     let folder = Path::new(env!("CARGO_TARGET_TMPDIR"));
     let run = |threads: &str, args: &[&str]| {
-        let output = Command::new(env!("CARGO_BIN_EXE_osmium"))
+        let output = Command::new(env!("CARGO_BIN_EXE_osmium-rs"))
             .env("OSMIUM_POOL_THREADS", threads)
             .args(args)
             .output()
@@ -489,7 +489,7 @@ fn same_output_with_any_number_of_threads() {
     let input = path("threads.opl");
     fs::write(&input, opl).unwrap();
     let run = |threads: &str, args: &[&str]| {
-        let output = Command::new(env!("CARGO_BIN_EXE_osmium"))
+        let output = Command::new(env!("CARGO_BIN_EXE_osmium-rs"))
             .env("OSMIUM_POOL_THREADS", threads)
             .args(args)
             .output()
@@ -514,6 +514,137 @@ fn same_output_with_any_number_of_threads() {
             for threads in ["1", "32", "-1"] {
                 assert!(run(threads, command) == expected, "{threads} {command:?}");
             }
+        }
+    }
+}
+
+#[test]
+fn output_file_that_is_also_an_input_file() {
+    let folder = Path::new(env!("CARGO_TARGET_TMPDIR")).join("same-file");
+    fs::create_dir_all(folder.join("sub")).unwrap();
+    let data = "n1 v1 dV c1 t i0 u Ta=b x1 y1\n";
+    let polygon = "a\n1\n0 0\n0 2\n2 2\n2 0\n0 0\nEND\nEND\n";
+    let change = data.replace("v1", "v2");
+    let extracts = r#"{"extracts": [{"output": "OUT", "output_format": "opl",
+        "polygon": {"file_name": "area.poly", "file_type": "poly"}}]}"#;
+    let files = [
+        ("in.opl", data.to_string()),
+        ("other.opl", data.to_string()),
+        ("ids.txt", "n1\n".to_string()),
+        ("area.poly", polygon.to_string()),
+        ("input.json", extracts.replace("OUT", "in.opl")),
+        ("change.opl", change),
+        ("tags.txt", "n/a=b\n".to_string()),
+        ("settings.json", "{}".to_string()),
+        ("other.json", extracts.replace("OUT", "other.opl")),
+    ];
+    for (name, text) in &files {
+        fs::write(folder.join(name), text).unwrap();
+    }
+    let run = |args: &str| {
+        let output = Command::new(env!("CARGO_BIN_EXE_osmium-rs"))
+            .current_dir(&folder)
+            .args(args.split(' '))
+            .output()
+            .unwrap();
+        let error = String::from_utf8(output.stderr).unwrap();
+        (output.status.code(), error)
+    };
+    for (args, code) in [
+        ("cat in.opl -O -o in.opl", 2),
+        ("sort other.opl in.opl -O -o sub/../in.opl", 2),
+        ("getid in.opl n1 -O -o in.opl", 2),
+        ("apply-changes in.opl change.opl -O -o in.opl", 2),
+        ("apply-changes in.opl change.opl -O -o change.opl", 2),
+        ("tags-count in.opl -O -o in.opl", 2),
+        ("export in.opl -f geojson -O -o in.opl", 2),
+        ("extract -b 0,0,2,2 in.opl -O -o in.opl", 2),
+        ("extract -c input.json in.opl -O", 1),
+        ("create-locations-index -u -i in.opl in.opl", 2),
+    ] {
+        let (found, error) = run(args);
+        assert_eq!(found, Some(code), "{args}: {error}");
+        assert!(
+            error.contains("' is also an input file."),
+            "{args}: {error}"
+        );
+        for (name, text) in &files {
+            assert_eq!(
+                &fs::read_to_string(folder.join(name)).unwrap(),
+                text,
+                "{args}"
+            );
+        }
+    }
+    let index = folder.join("index.dat");
+    let _ = fs::remove_file(&index);
+    let (code, error) = run("create-locations-index -i index.dat in.opl");
+    assert_eq!(code, Some(0), "{error}");
+    let before = fs::read(&index).unwrap();
+    let (code, error) = run("query-locations-index -i index.dat --dump -O -o index.dat");
+    assert_eq!(code, Some(2), "{error}");
+    assert!(fs::read(&index).unwrap() == before);
+    #[cfg(unix)]
+    {
+        let link = folder.join("link.opl");
+        let _ = fs::remove_file(&link);
+        fs::hard_link(folder.join("in.opl"), &link).unwrap();
+        assert_eq!(run("cat in.opl -O -o link.opl").0, Some(2));
+    }
+    // Without the option the message is that of an existing file.
+    let (code, error) = run("cat in.opl -o in.opl");
+    assert_eq!(code, Some(1));
+    assert!(!error.contains("also an input"), "{error}");
+    // Another file is written over, also one that was read before.
+    for args in [
+        "cat in.opl -O -o other.opl",
+        "extract -c other.json in.opl -O",
+        // The option --output has no effect with a config file.
+        "extract -c other.json in.opl -O -o in.opl",
+        "getid in.opl -i ids.txt -f opl -O -o ids.txt",
+        "getid in.opl -I other.opl -O -o other.opl",
+        "tags-filter in.opl -e tags.txt -f opl -O -o tags.txt",
+        "export in.opl -c settings.json -f geojson -O -o settings.json",
+        "extract -p area.poly in.opl -f opl -O -o area.poly",
+    ] {
+        let output = args
+            .rsplit_once(" -o ")
+            .filter(|_| !args.contains(".json in"));
+        if let Some((start, _)) = output {
+            let (code, error) = run(&format!("{start} -o expected.opl"));
+            assert_eq!(code, Some(0), "{args}: {error}");
+        }
+        let (code, error) = run(args);
+        assert_eq!(code, Some(0), "{args}: {error}");
+        if let Some((_, name)) = output {
+            let expected = fs::read(folder.join("expected.opl")).unwrap();
+            assert!(!expected.is_empty(), "{args}");
+            assert!(fs::read(folder.join(name)).unwrap() == expected, "{args}");
+        }
+    }
+}
+
+#[test]
+fn usage_texts_have_the_name_of_the_program() {
+    let run = |args: &[&str]| {
+        let program = env!("CARGO_BIN_EXE_osmium-rs");
+        let output = Command::new(program).args(args).output().unwrap();
+        String::from_utf8(output.stdout).unwrap()
+    };
+    let help = run(&["help"]);
+    let list = help.split("COMMANDS:\n").nth(1).unwrap();
+    let commands = list.lines().take_while(|line| !line.is_empty());
+    let commands: Vec<_> = commands
+        .filter_map(|line| line.split_whitespace().next())
+        .collect();
+    assert!(commands.len() > 20, "{help}");
+    for command in commands.into_iter().filter(|name| *name != "help") {
+        let text = run(&[command, "-h"]);
+        let usage: Vec<_> = text.lines().take_while(|line| !line.is_empty()).collect();
+        assert!(!usage.is_empty(), "{command}");
+        for line in usage {
+            let line = line.trim_start_matches("Usage:").trim_start();
+            assert!(line.starts_with(&format!("osmium-rs {command} ")), "{line}");
         }
     }
 }

@@ -58,11 +58,17 @@ jobs:
 
   msrv:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: upstream
+          key: upstream-${{ hashFiles('maint/fetch-upstream.sh') }}
+          enableCrossOsArchive: true
+      - run: sh maint/fetch-upstream.sh
       - run: |
           rustup toolchain install 1.88 --profile minimal
           rustup default 1.88
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-      - run: cargo check --workspace --all-targets --locked
+      - run: cargo test --workspace --locked

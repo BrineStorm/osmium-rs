@@ -59,10 +59,10 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - name: Build the port
         if: inputs.map != 'no'
-        run: cargo build --release --bin osmium
+        run: cargo build --release --bin osmium-rs
       - name: Build the port with checks of overflows
         if: inputs.map == 'no'
-        run: cargo build --release --bin osmium
+        run: cargo build --release --bin osmium-rs
         env:
           CARGO_PROFILE_RELEASE_OVERFLOW_CHECKS: "true"
           CARGO_PROFILE_RELEASE_LTO: "false"
@@ -74,7 +74,7 @@ jobs:
         run: |
           mkdir -p target/map
           curl -fsSL -o target/map/map.osm.pbf "https://download.geofabrik.de/europe/$MAP-latest.osm.pbf"
-          python3 maint/compare-map.py target/original/src/osmium target/release/osmium \
+          python3 maint/compare-map.py target/original/src/osmium target/release/osmium-rs \
             target/map/map.osm.pbf > target/map/table.md || status=$?
           cat target/map/table.md | tee -a "$GITHUB_STEP_SUMMARY"
           exit "${status:-0}"
@@ -83,7 +83,7 @@ jobs:
         timeout-minutes: 20
         env:
           MINUTES: ${{ inputs.minutes }}
-        run: python3 maint/fuzz.py target/original/src/osmium target/release/osmium --minutes "$MINUTES"
+        run: python3 maint/fuzz.py target/original/src/osmium target/release/osmium-rs --minutes "$MINUTES"
       - name: Summary
         if: always()
         run: test ! -e target/fuzz/summary.txt || sed 's/^/    /' target/fuzz/summary.txt >> "$GITHUB_STEP_SUMMARY"

@@ -90,7 +90,7 @@ fn check(run: &Run, folder: &Path, output: &Path) -> String {
         "{o}" => output.as_os_str(),
         _ => arg.as_ref(),
     });
-    let result = Command::new(env!("CARGO_BIN_EXE_osmium"))
+    let result = Command::new(env!("CARGO_BIN_EXE_osmium-rs"))
         .current_dir(folder)
         .args(args)
         .stdin(Stdio::null())

@@ -8,7 +8,7 @@ All commands and formats are ported, and 374 of 374 checks pass. [ARCHITECTURE.m
 
 `sh maint/fetch-upstream.sh` downloads the originals, then `cargo test` runs the 374 checks of osmium-tool and prints how many pass. `tests/PASSING.txt` lists the checks that pass. The variables that select checks are described in `crates/osmium-rs/tests/regress/mod.rs`. `crates/osmium-rs/tests/samples.txt` has small odd files with the results of the original.
 
-`python maint/growth.py target/release/osmium` finds commands that get slow with larger or oddly ordered files.
+`python maint/growth.py target/release/osmium-rs` finds commands that get slow with larger or oddly ordered files.
 
 `tests/CHECKS.txt` is the list of checks from ctest, printed by `sh maint/list-checks.sh`. Its entry `unit_tests` is a C++ program, and most of its test cases are ported as Rust unit tests.
 
@@ -33,6 +33,11 @@ All commands and formats are ported, and 374 of 374 checks pass. [ARCHITECTURE.m
 - `apply-changes` compares the types and the ids of objects, like the [newer code](https://github.com/osmcode/osmium-tool/commit/f8ba3b3dd6) of the original. Version 1.19.1 compares the ids and can lose objects, see [issue 318](https://github.com/osmcode/osmium-tool/issues/318).
 - A user name in XML can have 65535 bytes, see [libosmium issue 410](https://github.com/osmcode/libosmium/issues/410). Longer user names in XML are cut without an error, as in the original.
 - JSON nested deeper than 500 levels is an error.
+- The help texts name the program `osmium-rs`. When it is started under the name `osmium`, they are the same as in the original.
+
+## Output files
+
+With `--overwrite` a command ends with an error when its output file is also an OSM file or a change file that it reads. The same applies to the index files of `query-locations-index` and `create-locations-index --update`. On Windows hard links are not recognized. Files with ids, expressions, polygons and settings are read first and can be written over.
 
 ## Next
 

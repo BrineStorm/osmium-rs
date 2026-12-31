@@ -16,7 +16,7 @@ rust-version.workspace = true
 workspace = true
 
 [[bin]]
-name = "osmium"
+name = "osmium-rs"
 path = "src/main.rs"
 
 [[test]]
@@ -24,4 +24,4 @@ name = "main"
 path = "tests/main.rs"
 
 [dependencies]
-osmium-oxide = { path = "../osmium-oxide", version = "=0.1.1" }
+osmium-oxide = { path = "../osmium-oxide", version = "=0.1.2" }

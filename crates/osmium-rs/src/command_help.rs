@@ -17,7 +17,7 @@
 //! The command `help`.
 
 use crate::commands::{self, COMMANDS};
-use crate::{ERROR, OKAY, message};
+use crate::{ERROR, OKAY, message, program_name};
 use std::io::{self, Write};
 
 const TOPICS: &str = "
@@ -26,9 +26,9 @@ TOPICS:
   index-types             Index types for storing node locations
   output-headers          Header options that can be set on output files
 
-Use 'osmium COMMAND -h' for short usage information.
-Use 'osmium help COMMAND' for detailed information on a specific command.
-Use 'osmium help TOPIC' for detailed information on a specific topic.
+Use '{program} COMMAND -h' for short usage information.
+Use '{program} help COMMAND' for detailed information on a specific command.
+Use '{program} help TOPIC' for detailed information on a specific topic.
 ";
 
 /// Shows the manual page, or the short text where there is no `man`.
@@ -49,23 +49,25 @@ fn show_help(topic: &str, info: &str, out: &mut dyn Write) -> io::Result<u8> {
 }
 
 pub fn run(topic: &[u8], out: &mut dyn Write) -> io::Result<u8> {
+    let program = program_name();
     if topic == b"help" {
-        out.write_all(b"Usage: osmium COMMAND [ARG...]\n       osmium --version\n\nCOMMANDS:\n")?;
+        writeln!(out, "Usage: {program} COMMAND [ARG...]")?;
+        writeln!(out, "       {program} --version\n\nCOMMANDS:")?;
         let width = COMMANDS.iter().map(|c| c.0.len()).max().unwrap_or(0);
         for (name, description) in COMMANDS {
             writeln!(out, "  {name:width$}  {description}")?;
         }
-        out.write_all(TOPICS.as_bytes())?;
+        out.write_all(TOPICS.replace("{program}", program).as_bytes())?;
         return Ok(OKAY);
     }
     if let Some(description) = commands::description(topic) {
         let name = String::from_utf8_lossy(topic);
-        return show_help(&name, &format!("osmium {name}: {description}"), out);
+        return show_help(&name, &format!("{program} {name}: {description}"), out);
     }
     match topic {
         b"file-formats" => show_help(
             "file-formats",
-            "osmium file-formats: Supported formats are 'xml', 'pbf', and 'opl'.",
+            &format!("{program} file-formats: Supported formats are 'xml', 'pbf', and 'opl'."),
             out,
         ),
         b"index-types" => show_help("index-types", "", out),

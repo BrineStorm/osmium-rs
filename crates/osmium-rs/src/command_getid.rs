@@ -69,8 +69,8 @@ pub fn setup(args: Vec<Vec<u8>>, out: &mut dyn Write) -> Setup {
         hidden: Vec::new(),
     };
     let usage = "[OPTIONS] OSM-FILE ID...\n       \
-                 osmium getid [OPTIONS] OSM-FILE -i ID-FILE\n       \
-                 osmium getid [OPTIONS] OSM-FILE -I ID-OSM-FILE";
+                 {program} getid [OPTIONS] OSM-FILE -i ID-FILE\n       \
+                 {program} getid [OPTIONS] OSM-FILE -I ID-OSM-FILE";
     let parsed = Common::parse("getid", usage, &options, args, out)?;
     let Some((mut common, matches)) = parsed else {
         return Ok(None);

@@ -16,8 +16,8 @@ use std::fs;
 use std::io::{Read, Write as _};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Mutex, OnceLock};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -156,13 +156,29 @@ fn read_all(mut stream: impl Read) -> Vec<u8> {
     data
 }
 
+/// The program under the name of the original, which is in the help texts.
+fn program() -> &'static Path {
+    static PROGRAM: OnceLock<PathBuf> = OnceLock::new();
+    PROGRAM.get_or_init(|| {
+        let name = format!("osmium{}", std::env::consts::EXE_SUFFIX);
+        let link = Path::new(env!("CARGO_TARGET_TMPDIR")).join(name);
+        // The link of an earlier run can lead to an older program.
+        let _ = fs::remove_file(&link);
+        let original = env!("CARGO_BIN_EXE_osmium-rs");
+        if fs::hard_link(original, &link).is_err() {
+            fs::copy(original, &link).expect("the program can be copied");
+        }
+        link
+    })
+}
+
 /// Runs the program in the directory `test` of the original.
 fn osmium(args: &[String]) -> Result<Output, String> {
     let args = args.iter().map(|arg| match arg.as_str() {
         "/dev/null" if cfg!(windows) => "nul",
         arg => arg,
     });
-    let mut child = Command::new(env!("CARGO_BIN_EXE_osmium"))
+    let mut child = Command::new(program())
         .args(args)
         .current_dir(source().join("test"))
         .stdin(Stdio::null())

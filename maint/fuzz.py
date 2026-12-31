@@ -258,20 +258,20 @@ class Seeds:
             sys.exit("sample files are missing, run maint/fetch-upstream.sh")
 
 
-def without_short_end(data):
-    """Leaves out the bzip2 streams that begin in the last 5000 bytes, except the first."""
+def has_short_end(data):
+    """Whether another bzip2 stream begins in the last 5000 bytes."""
     rest = data
     while True:
         stream = bz2.BZ2Decompressor()
         try:
             stream.decompress(rest)
         except (OSError, ValueError):
-            return data
+            return False
         if not stream.eof or not stream.unused_data.startswith(b"BZh"):
-            return data
+            return False
         rest = stream.unused_data
         if len(rest) <= 5000:
-            return data[: -len(rest)]
+            return True
 
 
 def damage(rng, data, others):
@@ -331,7 +331,9 @@ def change(rng, data, others, is_text):
 
 
 def make_case(rng, seeds, folder):
+    """The command and whether the results of both programs are compared."""
     names = {}
+    is_compared = True
     form = rng.choice(FORMATS)
     is_big = rng.random() < 0.02
     for name in ("IN", "IN2"):
@@ -355,8 +357,8 @@ def make_case(rng, seeds, folder):
                 data = gzip.compress(data, mtime=0) if packed == ".gz" else bz2.compress(data)
             if rng.random() < 0.3:
                 data = damage(rng, data, [data])
-                if packed == ".bz2" and not is_plain:
-                    data = without_short_end(data)
+                if packed == ".bz2" and not is_plain and has_short_end(data):
+                    is_compared = False
         names[name] = f"{name.lower()}.{chosen}"
         (folder / names[name]).write_bytes(data)
     suffix, data = rng.choice(seeds.polygons)
@@ -390,7 +392,7 @@ def make_case(rng, seeds, folder):
         if command[0] == "apply-changes":
             command += ["--change-file-format", kind]
         command += ["-F", kind, source]
-    return command
+    return command, is_compared
 
 
 def text(result):
@@ -528,8 +530,8 @@ def adds_only_same_ids(original, port, history):
     return has_more and at == len(original)
 
 
-def compare(command, original, port):
-    """The kind of the finding, or None."""
+def failure(original, port):
+    """How the port failed, or None."""
     if b"panicked at" in port.err:
         place = re.search(rb"panicked at ([^\n]*?):\d+:\r?\n", port.err)
         return "panic " + (place[1].decode(errors="replace") if place else "")
@@ -537,6 +539,13 @@ def compare(command, original, port):
         return None
     if port.crashed and original.code != "timeout":
         return f"port ends with {port.code}"
+    return None
+
+
+def compare(command, original, port):
+    """The kind of the finding, or None."""
+    if kind := failure(original, port):
+        return kind
     if original.crashed:
         return None
     # Errors when writing are not compared for diff.
@@ -582,13 +591,13 @@ def work(arguments, seeds, number, end):
     folder = OUTPUT / f"work-{number}"
     folder.mkdir(exist_ok=True)
     while time.monotonic() < end:
-        command = make_case(rng, seeds, folder)
+        command, is_compared = make_case(rng, seeds, folder)
         original = Result(arguments.original, command, folder)
         port = Result(arguments.port, command, folder)
-        same_error = original.code == port.code != 0
+        same_error = is_compared and original.code == port.code != 0
         counts["runs"] += 1
         counts["runs that succeed"] += original.code == 0
-        counts["runs that are not compared"] += original.crashed
+        counts["runs that are not compared"] += original.crashed or not is_compared
         if same_error and text(original) != text(port):
             counts["other error text"] += 1
             texts[command[0]] += 1
@@ -601,7 +610,10 @@ def work(arguments, seeds, number, end):
             if texts["output"] <= KEEP:
                 name = f"before-{seed}-{counts['runs']}"
                 keep(folder, name, "output before an error", command, original, port)
-        kind = compare(command, original, port)
+        if is_compared:
+            kind = compare(command, original, port)
+        else:
+            kind = failure(original, port)
         if kind is None:
             continue
         # Strings in PBF files end at a zero byte, see docs/STATUS.md.

@@ -49,7 +49,7 @@ flowchart LR
 | Crate | Folder | License | Role |
 |---|---|---|---|
 | `osmium-oxide` | `crates/osmium-oxide` | BSL-1.0, with parts from zlib, bzip2 and LZ4 under their own | The library, ported from libosmium |
-| `osmium-rs` | `crates/osmium-rs` | GPL-3.0-or-later | The program `osmium`, ported from osmium-tool |
+| `osmium-rs` | `crates/osmium-rs` | GPL-3.0-or-later | The program `osmium-rs`, ported from osmium-tool |
 
 Neither has external dependencies or `unsafe` code. Code from osmium-tool stays in the program, since it is under the GPL.
 

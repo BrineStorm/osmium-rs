@@ -65,6 +65,7 @@ mod util;
 use osmium_oxide::ErrorKind;
 use std::io::{self, BufWriter, Write};
 use std::process::ExitCode;
+use std::sync::OnceLock;
 
 /// The exit codes of main.cpp.
 const OKAY: u8 = 0;
@@ -78,15 +79,29 @@ const NOT_PORTED: u8 = 99;
 
 const VERSION: &str = "1.19.1";
 
+/// The name of the program in help texts. With the name of the original they
+/// are the same as there.
+static PROGRAM: OnceLock<&str> = OnceLock::new();
+
+fn program_name() -> &'static str {
+    PROGRAM.get().copied().unwrap_or("osmium-rs")
+}
+
+/// The name without the directory.
+fn base_name(program: &[u8]) -> &[u8] {
+    // Backslash for Windows, slash for everybody else.
+    program
+        .rsplit(|b| matches!(b, b'/' | b'\\'))
+        .next()
+        .unwrap_or_default()
+}
+
 /// Finds the command in the name of the program and its arguments, and
 /// removes it from the arguments.
 fn split_command(program: &[u8], args: &mut Vec<Vec<u8>>) -> Vec<u8> {
-    // Backslash for Windows, slash for everybody else.
-    let name = program
-        .rsplit(|b| matches!(b, b'/' | b'\\'))
-        .next()
-        .unwrap_or_default();
-    if name != b"osmium" && name != b"osmium.exe" {
+    let name = base_name(program);
+    let own_names: [&[u8]; 4] = [b"osmium-rs", b"osmium-rs.exe", b"osmium", b"osmium.exe"];
+    if !own_names.contains(&name) {
         return name.strip_prefix(b"osmium-").unwrap_or(name).to_vec();
     }
     if args.is_empty() {
@@ -133,7 +148,9 @@ fn run(program: &[u8], mut args: Vec<Vec<u8>>, out: &mut dyn Write) -> io::Resul
         message(&[
             b"Unknown command or option '",
             &command,
-            b"'. Try 'osmium help'.\n",
+            b"'. Try '",
+            program_name().as_bytes(),
+            b" help'.\n",
         ])?;
         return Ok(FATAL);
     }
@@ -207,7 +224,10 @@ fn print_arguments(name: &[u8], command: &dyn cmd::Command) {
 
 fn main() -> ExitCode {
     let mut args = std::env::args_os().map(|arg| arg.into_encoded_bytes());
-    let program = args.next().unwrap_or_else(|| b"osmium".to_vec());
+    let program = args.next().unwrap_or_else(|| b"osmium-rs".to_vec());
+    if !base_name(&program).starts_with(b"osmium-rs") {
+        PROGRAM.get_or_init(|| "osmium");
+    }
     let mut out = BufWriter::new(io::stdout().lock());
     let status = run(&program, args.collect(), &mut out);
     match status.and_then(|code| out.flush().map(|()| code)) {
@@ -236,6 +256,8 @@ mod tests {
         assert_eq!(split("C:\\osmium.exe", &["cat", "x"]), ("cat".into(), 1));
         assert_eq!(split("bin/osmium-cat", &["x"]), ("cat".into(), 1));
         assert_eq!(split("osmium", &["--version"]), ("version".into(), 0));
+        assert_eq!(split("bin/osmium-rs", &["cat", "x"]), ("cat".into(), 1));
+        assert_eq!(split("C:\\osmium-rs.exe", &[]), ("help".into(), 0));
     }
 
     fn is_ok(setup: fn(Vec<Vec<u8>>, &mut dyn Write) -> cmd::Setup, args: &str) -> bool {

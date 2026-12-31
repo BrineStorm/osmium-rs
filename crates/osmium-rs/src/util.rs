@@ -17,6 +17,7 @@
 //! Helpers for the arguments of several commands.
 
 use osmium_oxide::bounds::Bounds;
+use osmium_oxide::file::path;
 use osmium_oxide::location::Location;
 use osmium_oxide::tags_filter::{StringMatcher, TagMatcher};
 use osmium_oxide::timestamp::Timestamp;
@@ -38,11 +39,51 @@ pub fn lines(text: &[u8]) -> impl Iterator<Item = &[u8]> {
     text.split(|&c| c == b'\n').take(count)
 }
 
+/// What two names of the same regular file have in common.
+#[cfg(unix)]
+fn identity(name: &[u8]) -> Option<(u64, u64)> {
+    use std::os::unix::fs::MetadataExt;
+    let data = std::fs::metadata(path(name)).ok()?;
+    data.is_file().then(|| (data.dev(), data.ino()))
+}
+
+/// What two names of the same regular file have in common. Hard links differ.
+#[cfg(not(unix))]
+fn identity(name: &[u8]) -> Option<std::path::PathBuf> {
+    let name = path(name);
+    let is_file = std::fs::metadata(&name).ok()?.is_file();
+    is_file.then(|| name.canonicalize().ok()).flatten()
+}
+
+/// Fails when a command would write over a file that it reads.
+pub fn check_outputs<'a>(
+    outputs: impl IntoIterator<Item = &'a [u8]>,
+    inputs: impl IntoIterator<Item = &'a Vec<u8>>,
+) -> Result<()> {
+    // An empty name and "-" stand for the standard input and output.
+    let is_file = |name: &[u8]| !name.is_empty() && name != b"-";
+    let inputs: Vec<_> = inputs
+        .into_iter()
+        .filter(|name| is_file(name))
+        .filter_map(|name| identity(name))
+        .collect();
+    for output in outputs {
+        if is_file(output) && identity(output).is_some_and(|output| inputs.contains(&output)) {
+            return Err(Error::parts(&[
+                b"Output file '",
+                output,
+                b"' is also an input file.",
+            ]));
+        }
+    }
+    Ok(())
+}
+
 /// Reads all of a text file.
 pub fn read_file(name: &[u8]) -> Result<Vec<u8>> {
     use std::io::Read;
     let mut data = Vec::new();
-    let mut file = std::fs::File::open(osmium_oxide::file::path(name))
+    let mut file = std::fs::File::open(path(name))
         .map_err(|_| Error::parts(&[b"Could not open file '", name, b"'"]))?;
     // An error while reading ends the text.
     let _ = file.read_to_end(&mut data);
